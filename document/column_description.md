@@ -14,7 +14,7 @@
 | hospcode | string | รหัสสถานพยาบาล |
 | wardcode | string | local code |
 | wardname | string | local name |
-| std_code | string | รหัสตามมาตรฐาน กบรส. |
+| std_code | string | รหัส 6 หลักตามมาตรฐาน กบรส. |
 | bed_normal | number | จำนวนเตียงสามัญ |
 | bed_special | number | จำนวนเตียงพิเศษ |
 | bed_icu | number | จำนวนเตียง ICU |
@@ -34,12 +34,10 @@
 | column | type | describe |
 | --- | --- | --- |
 | bedno * | string | หมายเลขเตียง |
-| bedtype | string | จัดกลุ่มเตียง (ยกเลิกให้ใช้ std_code แทน) |
-| bedtype_name | string | ชื่อเตียง |
+| bedname | string | ชื่อเตียง |
 | roomno | string | เลขห้อง |
 | wardcode * | string | รหัสวอร์ด |
-| wardname | string | ชื่อวอร์ด |
-| std_code * | string | รหัสตามมาตรฐาน กบรส. |
+| std_code * | string | รหัส 6 หลักตามมาตรฐาน กบรส. |
 | isactive * | 0, 1 | 1=ใช้งาน |
 
 ## concurrentIPDByWard
@@ -65,6 +63,10 @@
 | clip | number | จำนวนเด็กแรกเกิด |
 | minithanyaruk | number | จำนวนผู้ป่วย minithanyaruk |
 | homeward | number | จำนวนผู้ป่วย homeward |
+```
+หมายเหตุ 
+cases=normal+special+icu+semi+stroke+burn+imc+lr+clip+minithanyaruk+homeward
+```
 
 ตัวอย่าง filter
 ```
@@ -111,14 +113,75 @@
 หมายเหตุ
 ```
 - ให้ส่งเฉพาะผู้รับบริการที่ต้องการให้ประเมินความพึงพอใจ ไม่ควรส่งไปยังผู้ป่วยกรณีดังต่อไปนี้   
-   1) ผู้ป่วยที่รับไว้รักษา (Admission) ที่ยังไม่จำหน่าย, 
-   2) ผู้ป่วยที่ไม่รอตรวจ, 
-   3) ผู้ป่วยที่ไม่มาตามนัด, 
-   4) ผู้ป่วยที่เรือนจำ, 
-   5) ผู้ป่วยที่ทัณฑสถาน
-   6) ผู้ป่วยอื่นๆ ที่ไม่สามารถเข้าถึงหมอพร้อมได้
-- ระบบจะส่ง Alert ไปยังหมอพร้อมหลังส่งข้อมูล ภายใน 5 นาที
-- หลังส่ง Alert ระบบจะเข้ารหัส เลขบัตรประชาชน, hn, vn ก่อนการบันทึกลงตารางข้อมูล
+   1) ผู้ป่วยที่รับไว้รักษา (Admission) ที่ยังไม่จำหน่าย
+   2) ผู้ป่วยที่ไม่รอตรวจ
+   3) ผู้ป่วยที่ไม่มาตามนัด
+   4) ผู้ป่วยเสียชีวิต
+   5) ผู้ป่วยที่เรือนจำ
+   6) ผู้ป่วยที่ทัณฑสถาน
+   7) ผู้ป่วยอื่นๆ ที่ไม่สามารถเข้าถึงหมอพร้อมได้ (เช่นอายุน้อยเกินไป)
+- ระบบจะส่ง Alert ไปยังหมอพร้อมหลังส่งข้อมูล ภายใน 1 ชั่วโมง เพื่อให้การจัดการผู้ป่วยแล้วเสร็จ เช่น Advice, นัด, รับยา เป็นต้น
+- หลังส่ง Alert ระบบจะเข้ารหัสเลขบัตรประชาชนก่อนการบันทึกลงตารางข้อมูล
+```
+ตัวอย่าง SQL ของ iHospital
+```
+  getVisitForMophAlert(db: Knex, date: any) {
+    date = moment(date).format('YYYY-MM-DD'); // for safety date format
+
+    // Detect database client for cross-database compatibility
+    const client = db.client.config.client;
+    const isMSSQL = client === 'mssql';
+    const isPostgreSQL = client === 'pg' || client === 'postgres' || client === 'postgresql';
+    const isOracle = client === 'oracledb' || client === 'oracle';
+
+    // LENGTH() function - MySQL/PostgreSQL use LENGTH(), MSSQL uses LEN()
+    const lengthCheck = isMSSQL
+      ? 'LEN(no_card) = 13'
+      : 'LENGTH(no_card) = 13';
+
+    // LOCATE/POSITION/CHARINDEX for text search
+    // MySQL: LOCATE(substring, string) = 0
+    // PostgreSQL: POSITION(substring IN string) = 0
+    // MSSQL: CHARINDEX(substring, string) = 0
+    // Oracle: INSTR(string, substring) = 0
+    const locateCheck = isMSSQL
+      ? "CHARINDEX('เสียชีวิต', opd_result) = 0"
+      : isPostgreSQL
+        ? "POSITION('เสียชีวิต' IN opd_result) = 0"
+        : isOracle
+          ? "INSTR(opd_result, 'เสียชีวิต') = 0"
+          : "LOCATE('เสียชีวิต', opd_result) = 0";
+
+    let opdVisit = [];
+    let ipdVisit = [];
+
+    opdVisit = await db('view_opd_visit')
+      .where('date', date)
+      .whereRaw(lengthCheck)
+      .whereRaw(locateCheck)
+      .where('status', 'not in', [3, 6, 8, 20, 98, 99]) // เฉพาะที่ตรวจเสร็จ และไม่ Admit
+      .where('opd_age', '>', 12)  // กรณีไม่สนใจอายุ ให้ลบบรรทัดนี้ทิ้ง
+      .where('opd_age_type', 1)  // กรณีไม่สนใจอายุ ให้ลบบรรทัดนี้ทิ้ง
+      .select('hn', 'vn', 'cid',
+        db.raw("'OPD' as department_type"),
+        'dep as department_code', 'dep_name as department_name',
+        'date as date_service', 'time as time_service')
+      .groupBy('dep', 'hn');  // 1 HN ส่งครั้งเดียว, กรณีจะให้ตอบทุกรายการ ให้ลบ groupBy ออก
+    
+    if (startRow < 1) { // กรณี select ทั้งหมด หรือ select ครั้งแรก
+      ipdVisit = await db('hospdata.view_ipd_ipd')
+        .where('disc', date)
+        .whereRaw(lengthCheck)
+        .where('age', '>', 12)
+        .where('age_type', 1)
+        .select('hn', 'vn', 'no_card as cid',
+          db.raw("? as department_type", ['IPD']),
+          'ward as department_code', 'ward_name as department_name',
+          db.raw('date(disc) as date_service'), db.raw('timedisc as time_service'));
+    }
+
+    return [...opdVisit, ...ipdVisit];
+  }
 ```
 
 # สำหรับ nRefer และ PHER+

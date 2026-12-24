@@ -47,7 +47,8 @@ const router = (fastify, { }, next) => {
     }
 
     try {
-      const result = await isModel.getByRef(global.dbISOnline, refSeach, hospCode);
+      const hospcode = req.user.level === '9' ? hospCode : req.user.hcode;
+      const result = await isModel.getByRef(global.dbISOnline, refSeach, hospcode);
       global.dbISOnline.destroy;
       res.send({
         statusCode: HttpStatus.OK,
@@ -274,49 +275,6 @@ const router = (fastify, { }, next) => {
       reply.send({
         statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
         ok: false, error: error, message: error.message
-      });
-    }
-  })
-
-  fastify.post('/selectData', { preHandler: [fastify.authenticate] }, async (req: any, res: any) => {
-    let tableName = req.body.tableName;
-    let selectText = req.body.selectText;
-    let whereText = req.body.whereText;
-    let groupBy = req.body.groupBy;
-    let orderText = req.body.orderText;
-    let limit = req.body.limit || '';
-    let tokenKey = req.body.tokenKey;
-    if (tokenKey === '') {
-      res.send({ ok: false, error: 'token error' });
-      return false;
-    }
-    try {
-      const results: any = await isModel.selectSql(global.dbISOnline, tableName, selectText, whereText, groupBy, orderText, limit);
-      global.dbISOnline.destroy;
-      if (results) {
-        console.log("get: " + tableName + ' = ' + results[0].length + ' record<s> founded.');
-        res.send({
-          statusCode: HttpStatus.OK,
-          status: HttpStatus.OK,
-          ok: true,
-          version: global.appDetail.version,
-          subVersion: global.appDetail.subVersion,
-          rows: results[0]
-        });
-      } else {
-        res.send({
-          statusCode: HttpStatus.NO_CONTENT,
-          status: HttpStatus.NO_CONTENT,
-          ok: false,
-          rows: []
-        });
-      }
-    } catch (error) {
-      res.send({
-        statusCode: HttpStatus.BAD_REQUEST,
-        status: 400,
-        ok: false,
-        message: error.message
       });
     }
   })

@@ -1,150 +1,56 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const http_status_codes_1 = require("http-status-codes");
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
 const crypto = require('crypto');
 const login_1 = require("../../models/isonline/login");
+const moph_refer_1 = require("../../middleware/moph-refer");
 const loginModel = new login_1.IsLoginModel();
-var http = require('http');
 const router = (fastify, {}, next) => {
-    fastify.post('/', async (req, res) => {
-        let username = req.body.username;
-        let password = req.body.password;
-        if (username && password) {
+    fastify.post('/login-by-code', {
+        config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+    }, async (req, res) => {
+        let body = req.body;
+        let loginCode = body?.loginCode;
+        if (typeof loginCode === 'string' && loginCode.trim().length > 0 && loginCode.length <= 128) {
             try {
-                let encPassword = await crypto.createHash('sha256').update(password).digest('hex');
-                const results = await loginModel.doLogin(global.dbISOnline, username, encPassword);
-                if (results.length) {
-                    let today = moment().locale('th').format('YYYY-MM-DD HH:mm:ss');
-                    let expire = moment().locale('th').add(12, 'hours').format('YYYY-MM-DD HH:mm:ss');
-                    const tokenKey = crypto.createHash('md5').update(today + expire).digest('hex');
+                const data = await (0, moph_refer_1.checkLoginCode)(loginCode);
+                if (data && (data.statusCode === 200 || data.status === 200 || data.status === 1)) {
+                    let today = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
+                    let expire = (0, dayjs_1.default)().add(3, 'hours').format('YYYY-MM-DD HH:mm:ss');
+                    const tokenKey = crypto.randomBytes(32).toString('hex');
                     const payload = {
-                        fullname: results[0].prename + results[0].fname + ' ' + results[0].lname,
-                        uid: results[0].id,
-                        hcode: results[0].hcode,
-                        username: results[0].username,
-                        email: results[0].email,
-                        hospprov: results[0].hospprov,
-                        hospname: results[0].hospname,
-                        level: results[0].user_level,
-                        position: results[0].position + results[0].position_level,
-                        division: results[0].division,
+                        hcode: process.env.HOSPCODE,
                         tokenKey: tokenKey,
                         create: today,
                         expire: expire
                     };
                     const token = fastify.jwt.sign(payload, { expiresIn: '8h' });
-                    console.log('Login success: ', username);
-                    const tokenInfo = {
-                        date: today,
-                        created_at: today,
-                        uid: results[0].id,
-                        token: tokenKey,
-                        job: 'login',
-                        expire: expire,
-                        type: 1
-                    };
-                    await loginModel.saveToken(global.dbISOnline, tokenInfo)
-                        .then((saveToken) => {
-                        console.log('save token: ', saveToken);
-                    }).catch(errort => {
-                        console.log('save token: error = ', errort);
-                    });
-                    res.status(http_status_codes_1.StatusCodes.OK).send({
+                    return res.send({
                         statusCode: http_status_codes_1.StatusCodes.OK,
-                        status: 200,
-                        ok: true,
-                        user: payload, token: token,
-                        tokenKey: tokenKey,
-                        tokenExpire: expire
+                        token: token, data
                     });
                 }
                 else {
-                    console.log('Login error:', username);
-                    res.send({
-                        statusCode: http_status_codes_1.StatusCodes.BAD_REQUEST,
-                        status: 400, ok: false,
-                        message: 'ชื่อผู้ใช้งานหรือรหัสผ่าน ไม่ถูกต้อง'
+                    return res.send({
+                        statusCode: data?.statusCode || data?.status || http_status_codes_1.StatusCodes.BAD_REQUEST,
+                        message: 'Invalid login code'
                     });
                 }
             }
             catch (error) {
-                console.log('login', error.message);
-                res.send({
-                    statusCode: http_status_codes_1.StatusCodes.INTERNAL_SERVER_ERROR,
-                    status: 500,
-                    ok: false,
-                    message: error.message
+                console.error('login-by-code error:', error.message);
+                return res.send({
+                    statusCode: 500,
+                    message: 'Login failed, please try again later'
                 });
             }
         }
         else {
-            res.send({
-                statusCode: http_status_codes_1.StatusCodes.BAD_REQUEST,
-                status: 400, ok: false,
-                message: 'Invalid parameter'
-            });
-        }
-    });
-    fastify.post('/api-login', async (req, res) => {
-        let body = req.body;
-        let username = body.username;
-        let password = body.password;
-        let ipAddr = body.ip;
-        const ip = req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.ip;
-        console.log('api-login', ip, ipAddr);
-        if (['203.157.103.55', '::1', '127.0.0.1'].indexOf(ip) >= 0 && username.length == 5 && password) {
-            let today = moment().format('YYYY-MM-DD HH:mm:ss');
-            let expire = moment().add(3, 'hours').format('YYYY-MM-DD HH:mm:ss');
-            const tokenKey = crypto.createHash('md5').update(today + expire).digest('hex');
-            const payload = {
-                hcode: username,
-                tokenKey: tokenKey,
-                create: today,
-                expire: expire
-            };
-            const token = fastify.jwt.sign(payload, { expiresIn: '8h' });
-            res.send({
-                statusCode: http_status_codes_1.StatusCodes.OK,
-                token: token
-            });
-        }
-        else {
-            res.send({
-                statusCode: http_status_codes_1.StatusCodes.UNAUTHORIZED,
-                message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED)
-            });
-        }
-    });
-    fastify.post('/login-by-code', async (req, res) => {
-        let body = req.body;
-        let loginCode = body.loginCode;
-        if (loginCode) {
-            checkLoginCode(loginCode)
-                .then((data) => {
-                let today = moment().format('YYYY-MM-DD HH:mm:ss');
-                let expire = moment().add(3, 'hours').format('YYYY-MM-DD HH:mm:ss');
-                const tokenKey = crypto.createHash('md5').update(today + expire).digest('hex');
-                const payload = {
-                    hcode: process.env.HOSPCODE,
-                    tokenKey: tokenKey,
-                    create: today,
-                    expire: expire
-                };
-                const token = fastify.jwt.sign(payload, { expiresIn: '8h' });
-                res.send({
-                    statusCode: http_status_codes_1.StatusCodes.OK,
-                    token: token, data
-                });
-            }).catch((error) => {
-                res.send({
-                    statusCode: http_status_codes_1.StatusCodes.UNAUTHORIZED,
-                    message: error.message
-                });
-            });
-        }
-        else {
-            res.send({
+            return res.send({
                 statusCode: http_status_codes_1.StatusCodes.UNAUTHORIZED,
                 message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED)
             });
@@ -152,7 +58,7 @@ const router = (fastify, {}, next) => {
     });
     fastify.post('/token-status/:tokenKey', { preHandler: [fastify.authenticate] }, async (req, res) => {
         let tokenKey = req.params.tokenKey;
-        if (tokenKey) {
+        if (tokenKey && req.user?.tokenKey && req.user.tokenKey === tokenKey) {
             try {
                 const result = await loginModel.checkToken(global.dbISOnline, tokenKey);
                 if (result.length) {
@@ -183,15 +89,17 @@ const router = (fastify, {}, next) => {
         }
         else {
             res.send({
-                statusCode: http_status_codes_1.StatusCodes.BAD_REQUEST,
-                status: http_status_codes_1.StatusCodes.BAD_REQUEST,
+                statusCode: http_status_codes_1.StatusCodes.FORBIDDEN,
+                status: http_status_codes_1.StatusCodes.FORBIDDEN,
                 ok: false,
-                message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.BAD_REQUEST)
+                message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.FORBIDDEN)
             });
         }
     });
     fastify.post('/token-status__/:tokenKey', { preHandler: [fastify.authenticate] }, async (req, res) => {
-        verifyToken(req, res);
+        if (!(await verifyToken(req, res))) {
+            return;
+        }
         let tokenKey = req.params.tokenKey;
         if (tokenKey) {
             loginModel.checkToken(global.dbISOnline, tokenKey)
@@ -254,20 +162,6 @@ const router = (fastify, {}, next) => {
                 message: error.message
             });
         }
-    }
-    async function checkLoginCode(loginCode) {
-        var options = {
-            host: 'connect.moph.go.th',
-            port: 443,
-            path: `/is-api/login/check-his-login-code/` + process.env.HOSPCODE + `/${loginCode}`
-        };
-        http.get(options, function (res) {
-            res.on("data", function (chunk) {
-                return chunk;
-            });
-        }).on('error', function (e) {
-            return null;
-        });
     }
     next();
 };

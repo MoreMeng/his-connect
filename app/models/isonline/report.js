@@ -1,10 +1,58 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.IsReportModel = void 0;
+exports.buildReportQuery = buildReportQuery;
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
+const CODE_PATTERN = /^[A-Za-z0-9_-]{1,20}$/;
+function buildReportQuery(reportSql, wrapperSql, columnsGroup, conditions) {
+    if (!CODE_PATTERN.test(conditions.hospCode)) {
+        throw new Error('Invalid hospital code');
+    }
+    if (!(0, dayjs_1.default)(conditions.date1, 'YYYY-MM-DD', true).isValid() || !(0, dayjs_1.default)(conditions.date2, 'YYYY-MM-DD', true).isValid()) {
+        throw new Error('Invalid report date');
+    }
+    if (conditions.region && !CODE_PATTERN.test(conditions.region)) {
+        throw new Error('Invalid region');
+    }
+    if (conditions.changwat && !CODE_PATTERN.test(conditions.changwat)) {
+        throw new Error('Invalid province');
+    }
+    const bindings = [
+        conditions.hospCode,
+        `${conditions.date1} 00:00:00`,
+        `${conditions.date2} 23:59:59`
+    ];
+    const dateWhere = 'hosp = ? and adate between ? and ?';
+    let sql = reportSql
+        .replace(/<where>/gi, `where ${dateWhere}`)
+        .replace(/<wheredate>/gi, `${dateWhere} and `);
+    if (wrapperSql) {
+        sql = wrapperSql.replace(/<sql>/gi, `(${sql})`);
+        const locationConditions = [];
+        if (conditions.region) {
+            locationConditions.push('region = ?');
+            bindings.push(conditions.region);
+        }
+        if (conditions.changwat) {
+            locationConditions.push('changwatcode = ?');
+            bindings.push(conditions.changwat);
+        }
+        if (locationConditions.length) {
+            sql += ` where ${locationConditions.join(' and ')}`;
+        }
+        if (columnsGroup) {
+            sql += ` group by ${columnsGroup}`;
+        }
+    }
+    return { sql, bindings };
+}
 class IsReportModel {
     getReport1(knex, reportCond) {
-        let date1 = reportCond.date1 + ' 00:00:00';
-        let date2 = reportCond.date2 + ' 23:59:59';
+        let date1 = reportCond?.date1 + ' 00:00:00';
+        let date2 = reportCond?.date2 + ' 23:59:59';
         let Sql = `
       select b.code, b.name as reportname, c.*, h.changwatcode, h.region
       from (select case when a.icdcause between 'W00' and 'W19' then '02'
@@ -42,8 +90,8 @@ class IsReportModel {
             .from('report')
             .where('id', '=', reportID);
     }
-    getData(knex, sql) {
-        return knex.raw(sql);
+    getData(knex, sql, bindings) {
+        return knex.raw(sql, bindings);
     }
     selectSql(knex, tableName, selectText, whereText, groupBy, orderBy) {
         let sql = 'select ' + selectText + ' from ' + tableName;

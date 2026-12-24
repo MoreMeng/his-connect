@@ -1,7 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HisHaosModel = void 0;
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
 const maxLimit = 250;
 const hcode = process.env.HOSPCODE;
 class HisHaosModel {
@@ -318,20 +321,29 @@ class HisHaosModel {
         }
     }
     async getDiagnosisOpdVWXY(db, date) {
-        let sql = `SELECT hn, vn AS visitno, dx.vstdate as date, icd10 AS diagcode
-                , icd.name AS diag_name
-                , dx.diagtype AS diag_type, doctor AS dr
-                , dx.episode
-                , "IT" as codeset, update_datetime as d_update
-            FROM ovstdiag as dx
-                LEFT JOIN icd10_sss as icd ON dx.icd10 = icd.code
-            WHERE vn IN (
-                SELECT vn FROM ovstdiag as dx
-                WHERE dx.vstdate= ? AND LEFT(icd10,1) IN ('V','W','X','Y'))
-                AND LEFT(icd10,1) IN ('S','T','V','W','X','Y')
-            ORDER BY dx.vn, diagtype, update_datetime LIMIT ` + maxLimit;
-        const result = await db.raw(sql, [date]);
-        return result[0];
+        let query = db('ovstdiag as dx')
+            .leftJoin('icd10_sss as icd', 'dx.icd10', 'icd.code')
+            .select('hn', 'vn as visitno', 'dx.vstdate as date', 'icd10 as diagcode', 'icd.name as diag_name', 'dx.diagtype as diag_type', 'doctor as dr', 'dx.episode', db.raw(`? as codeset`, ['IT']), 'update_datetime as d_update')
+            .whereIn('vn', function () {
+            this.select('vn').from('ovstdiag as dx2')
+                .where('dx2.vstdate', date)
+                .where(function () {
+                this.whereLike('dx2.icd10', 'V%')
+                    .orWhereLike('dx2.icd10', 'W%')
+                    .orWhereLike('dx2.icd10', 'X%')
+                    .orWhereLike('dx2.icd10', 'Y%');
+            });
+        })
+            .where(function () {
+            this.whereLike('dx.icd10', 'S%')
+                .orWhereLike('dx.icd10', 'T%')
+                .orWhereLike('dx.icd10', 'V%')
+                .orWhereLike('dx.icd10', 'W%')
+                .orWhereLike('dx.icd10', 'X%')
+                .orWhereLike('dx.icd10', 'Y%');
+        }).orderBy('dx.vn', 'diagtype', 'update_datetime')
+            .limit(maxLimit);
+        return query;
     }
     async getDiagnosisSepsisOpd(db, date) {
         let sql = `SELECT hn, vn AS visitno, dx.vstdate as date, icd10 AS diagcode
@@ -632,7 +644,7 @@ class HisHaosModel {
             sqlCommand.where(columnName, searchValue);
         }
         if (columnName == 'i.dchdate') {
-            sqlCommand.whereRaw('LENGTH(i.rfrilct)=5');
+            sqlCommand.whereRaw('LENGTH(i.rfrilct) IN (5,9)');
         }
         return sqlCommand
             .select(db.raw(`
@@ -710,7 +722,7 @@ class HisHaosModel {
         columnName = columnName === 'visitNo' ? 'q.vn' : columnName;
         columnName = columnName === 'dateadmit' ? 'i.regdate' : columnName;
         columnName = columnName === 'datedisc' ? 'i.dchdate' : columnName;
-        let validRefer = columnName === 'datedisc' ? ' AND LENGTH(i.rfrilct)=5 ' : '';
+        let validRefer = columnName === 'datedisc' ? ' AND LENGTH(i.rfrilct) IN (5,9) ' : '';
         const sql = `
             SELECT
                 (select hospitalcode from opdconfig) as HOSPCODE,
@@ -1252,7 +1264,7 @@ class HisHaosModel {
         return result[0];
     }
     getReferResult(db, visitDate, hospCode = hcode) {
-        visitDate = moment(visitDate).format('YYYY-MM-DD');
+        visitDate = (0, dayjs_1.default)(visitDate).format('YYYY-MM-DD');
         return db('referin')
             .leftJoin('patient', 'referin.hn', 'patient.hn')
             .leftJoin('ovst', 'referin.vn', 'ovst.vn')
@@ -1265,7 +1277,7 @@ class HisHaosModel {
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as DATETIME_IN, '1' as REFER_RESULT`))
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as D_UPDATE`))
             .where(db.raw(`(referin.refer_date='${visitDate}' or referin.date_in='${visitDate}')`))
-            .where(db.raw('length(referin.refer_hospcode)=5'))
+            .where(db.raw('length(referin.refer_hospcode) IN (5,9)'))
             .whereNotNull('referin.vn')
             .whereNotNull('patient.hn')
             .limit(maxLimit);
@@ -1328,8 +1340,36 @@ class HisHaosModel {
     sumOpdVisitByClinic(db, date) {
         return [];
     }
-    getVisitForMophAlert(db, date) {
-        return [];
+    async getVisitForMophAlert(db, date, isRowCount = false, startRow = -1, limit = 100) {
+        const formattedDate = (0, dayjs_1.default)(date).locale('th').format('YYYY-MM-DD');
+        const baseQuery = db('TB_OPD_SERVICES as a')
+            .leftJoin('TB_PATIENTS as p', 'a.PatientId', 'p.PatientId')
+            .leftJoin('TB_OPD_CLINICS as c', 'a.ServiceId', 'c.ServiceId')
+            .leftJoin('TBM_WORK_PLACES as w', 'c.workid', 'w.workid')
+            .whereRaw('CONVERT(date, a.ServiceDate) = ?', [formattedDate])
+            .whereBetween('p.AgeYear', [10, 99])
+            .whereNotNull('p.IdCard')
+            .whereNotNull('c.CheckinDate')
+            .whereNotNull('c.FinishedDate')
+            .whereIn('c.Checkout', ['01', '02'])
+            .where('w.Mapping1', 'like', 'TE%');
+        if (isRowCount) {
+            const [row] = await baseQuery.clone().count({ row_count: 1 });
+            return row || { row_count: 0 };
+        }
+        const dataQuery = baseQuery
+            .clone()
+            .select(db.raw(`'10679' as hospcode`))
+            .select('p.IdCard as cid', 'p.hn as hn', 'a.ServiceId as vn', 'w.Mapping1 as department_code', 'w.Name as department_name')
+            .select(db.raw(`CASE WHEN w.Mapping1 LIKE 'ER%' THEN 'ER' ELSE 'OPD' END as department_type`))
+            .select(db.raw('CONVERT(date, a.ServiceDate) as date_service'))
+            .select(db.raw('CONVERT(time, c.CheckinDate) as time_service'))
+            .orderBy('a.ServiceDate');
+        if (startRow >= 0) {
+            dataQuery.offset(startRow).limit(limit);
+        }
+        const rows = await dataQuery;
+        return rows;
     }
 }
 exports.HisHaosModel = HisHaosModel;

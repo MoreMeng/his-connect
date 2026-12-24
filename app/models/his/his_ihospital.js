@@ -1,13 +1,28 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HisIHospitalModel = void 0;
-const moment = require("moment");
-const maxLimit = 250;
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
+const maxLimit = 1000;
 const hcode = process.env.HOSPCODE;
 let hisHospcode = process.env.HOSPCODE;
+const dbClient = process.env.HIS_DB_CLIENT ? process.env.HIS_DB_CLIENT.toLowerCase() : 'mysql2';
+const dbName = process.env.HIS_DB_NAME;
 class HisIHospitalModel {
     check() {
         return true;
+    }
+    async tableExist(db, tableName, dbName = '') {
+        if (dbName) {
+            return await db.schema
+                .withSchema(dbName)
+                .hasTable(tableName);
+        }
+        else {
+            return await db.schema.hasTable(tableName);
+        }
     }
     async testConnect(db) {
         let result;
@@ -24,6 +39,11 @@ class HisIHospitalModel {
             charset = result?.DEFAULT_CHARACTER_SET_NAME || '';
         }
         return { hospname, connection, charset };
+    }
+    getTableName(db, dbname = dbName) {
+        const whereDB = dbClient === 'mssql' ? 'TABLE_CATALOG' : 'table_schema';
+        return db('information_schema.tables')
+            .where(whereDB, dbname);
     }
     getDepartment(db, depCode = '', depName = '') {
         let sql = db('lib_clinic');
@@ -42,17 +62,27 @@ class HisIHospitalModel {
             .orderBy('clinic')
             .limit(maxLimit);
     }
-    getWard(db, wardCode = '', wardName = '') {
-        let sql = db('lib_ward').where('code', '!=', 0);
+    async getWard(db, wardCode = '', wardName = '') {
+        let sql = db('lib_ward').where('code', '<>', 0);
         if (wardCode) {
             sql.where('code', wardCode);
         }
         else if (wardName) {
             sql.whereLike('ward', `%${wardName}%`);
         }
-        return sql
-            .select('code as wardcode', 'ward as wardname', 'standard as std_code', 'bed_nm as bed_normal', 'bed_sp as bed_special', 'ward_type', 'ward_typesub as ward_subtype', 'isactive')
+        const result = await sql
+            .select('code as wardcode', 'ward as wardname', 'standard as std_code', 'moph_code', 'bed_nm as bed_normal', 'bed_sp as bed_special', db.raw(`CASE WHEN SUBSTRING(moph_code,4,1) = '2' THEN bed_nm ELSE 0 END as bed_icu`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,1) = '3' THEN bed_nm ELSE 0 END as bed_semi`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,1) = '4' THEN bed_nm ELSE 0 END as bed_stroke`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,1) = '5' THEN bed_nm ELSE 0 END as bed_burn`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,3) = '604' THEN bed_nm ELSE 0 END as bed_minithanyaruk`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,3) = '610' THEN bed_nm ELSE 0 END as lr`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,3) = '611' THEN bed_nm ELSE 0 END as clip`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,3) IN ('601','602') THEN bed_nm ELSE 0 END as imc`), db.raw(`CASE WHEN SUBSTRING(moph_code,4,3) = '607' THEN bed_nm ELSE 0 END as homeward`), 'ward_type', 'ward_typesub as ward_subtype', 'isactive')
             .limit(maxLimit);
+        let rows = result.map(row => {
+            return {
+                ...row,
+                std_code: row.moph_code || row.std_code,
+                bed_normal: row.bed_normal - (row.bed_icu + row.bed_semi +
+                    row.bed_stroke + row.bed_burn + row.bed_minithanyaruk + row.lr +
+                    row.clip + row.imc + row.homeward)
+            };
+        });
+        return rows;
     }
     getDr(db, code, license_no) {
         if (code || license_no) {
@@ -112,7 +142,7 @@ class HisIHospitalModel {
             .count('r.vn as cases')
             .whereNotNull('r.vn')
             .whereBetween('r.refer_date', [dateStart, dateEnd])
-            .where('r.refer_hcode', '!=', "")
+            .where('r.refer_hcode', '!=', '')
             .whereNotNull('r.refer_hcode')
             .where('r.refer_hcode', '!=', hisHospcode)
             .whereNull('r.datecancel')
@@ -121,39 +151,71 @@ class HisIHospitalModel {
     }
     getPerson(db, columnName, searchText, hospCode = hisHospcode) {
         columnName = columnName === 'cid' ? 'no_card' : columnName;
-        return db('hospdata.view_patient')
-            .select(db.raw('"' + hisHospcode + '" as hospcode'))
+        let query = db('hospdata.view_patient');
+        if (Array.isArray(searchText)) {
+            query.whereIn(columnName, searchText);
+        }
+        else {
+            query.where(columnName, "=", searchText);
+        }
+        return query
+            .select(db.raw('? as hospcode', [hisHospcode]))
             .select(db.raw('4 as typearea'))
-            .select('no_card as cid', 'hn as pid', 'title as prename', 'name', 'name as fname', 'surname as lname', 'hn', 'birth', 'sex', 'marry_std as mstatus', 'blood as abogroup', 'occ_std as occupation_new', 'race_std as race', 'nation_std as nation', 'religion_std as religion', 'edu_std as education', 'tel as telephone', 'lastupdate as d_update')
-            .where(columnName, "=", searchText)
-            .limit(maxLimit);
+            .select('no_card as cid', 'hn as pid', 'title as prename', 'name', 'name as fname', 'surname as lname', 'hn', 'birth', 'birth as dob', 'sex', 'marry_std as mstatus', 'blood as abogroup', 'occ_std as occupation_new', 'race_std as race', 'nation_std as nation', 'religion_std as religion', 'edu_std as education', 'tel as telephone', 'add as addcode', 'address', 'lastupdate as d_update')
+            .limit(5000);
     }
     getAddress(db, columnName, searchNo, hospCode = hisHospcode) {
         columnName = columnName === 'cid' ? 'CID' : columnName;
         return db('view_address_hdc')
-            .select('HOSPCODE', `PID`, `ADDRESSTYPE`, `HOUSE_ID`, `HOUSETYPE`, `ROOMNO`, `CONDO`, `HOUSENO`, `SOISUB`, `SOIMAIN`, `ROAD`, `VILLANAME`, `VILLAGE`, `TAMBON`, `AMPUR`, `CHANGWAT`, `TELEPHONE`, `MOBILE`, `D_UPDATE`)
             .where(columnName, "=", searchNo)
             .orderBy('ADDRESSTYPE')
             .limit(maxLimit);
     }
-    getService(db, columnName, searchText, hospCode = hisHospcode) {
-        columnName = columnName === 'visitNo' ? 'vn' : columnName;
+    async getService(db, column, searchText, dateServ, hospCode = hisHospcode) {
+        let columnName = column === 'visitNo' ? 'vn' : column;
+        columnName = columnName === 'cid' ? 'no_card' : columnName;
         columnName = columnName === 'date_serv' ? 'visit.date' : `visit.${columnName}`;
-        return db('view_opd_visit as visit')
-            .leftJoin('hospdata.er_triage as triage', 'visit.vn', 'triage.vn')
-            .select(db.raw('"' + hisHospcode + '" as hospcode'))
-            .select('visit.hn as pid', 'visit.hn', 'visit.vn as seq', 'visit.date as date_serv', 'visit.hospmain as main', 'visit.hospsub as hsub', 'visit.refer as referinhosp', db.raw(' case when visit.time="" or visit.time="08:00" then visit.time_opd else visit.time end as time_serv '), db.raw('"1" as servplace'), 'visit.nurse_cc as chiefcomp', 'visit.pi_dr as presentillness', 'visit.pe_dr as physicalexam', 'visit.nurse_ph as pasthistory', 'visit.t as btemp', 'visit.bp as sbp', 'visit.bp1 as dbp', 'visit.weigh as weight', 'visit.high as height', 'visit.puls as pr', 'visit.rr', db.raw(`IF(visit.dr > 0, CONCAT("ว",visit.dr),'') as provider`), 'visit.no_card as cid', 'visit.pttype_std as instype', 'visit.no_ptt as insid', 'triage.e as gcs_e', 'triage.v as gcs_v', 'triage.m as gcs_m', 'triage.gcs', 'triage.o2sat', 'triage.pupil_lt as pupil_left', 'triage.pupil_rt as pupil_right', db.raw('IF(visit.period>1,2,1) AS intime'), 'visit.cost as price', 'visit.opd_result_hdc as typeout', db.raw('IF(visit.hospmain=? OR visit.`add`=?,1,2) AS location', [hcode, '4001']))
-            .select(db.raw('concat(visit.date, " " , visit.time) as d_update'))
-            .where(columnName, searchText)
-            .orderBy('visit.date', 'desc')
-            .limit(maxLimit);
+        let query = db('view_opd_visit as visit')
+            .leftJoin('hospdata.er_triage as triage', 'visit.vn', 'triage.vn');
+        if (Array.isArray(searchText)) {
+            query = query.whereIn(columnName, searchText);
+        }
+        else {
+            query = query.where(columnName, searchText);
+        }
+        if (dateServ && columnName !== 'visit.date') {
+            query = query.where('visit.date', dateServ);
+        }
+        query = query.select(db.raw('? as hospcode', [hisHospcode]), 'visit.hn as pid', 'visit.hn', 'visit.no_card as cid', 'visit.title as prename', 'visit.name as fname', 'visit.surname as lname', 'visit.birth as dob', 'visit.sex', 'visit.vn', 'visit.vn as seq', 'visit.date as date_serv', 'visit.time_up', 'visit.hospmain as main', 'visit.hospsub as hsub', 'visit.waistline as waist', 'visit.refer as referinhosp', 'visit.type_visit', 'visit.dep as clinic_local_code', 'visit.dep_name as clinic_local_name', 'visit.dep_standard as clinic', 'visit.clinic_std as clinic_code', 'visit.dr', 'visit.emg as triage_level', db.raw(" case when visit.time='' or visit.time='08:00' then visit.time_reg else visit.time end as time_serv "), db.raw('? as servplace', [1]), 'visit.nurse_cc as chiefcomp', 'visit.pi_dr as presentillness', 'visit.pe_dr as physicalexam', 'visit.nurse_ph as pasthistory', 'visit.t as btemp', 'visit.bp as sbp', 'visit.bp1 as dbp', 'visit.weigh as weight', 'visit.high as height', 'visit.puls as pr', 'visit.rr', 'visit.bmi', db.raw(`IF(visit.dr > 0, CONCAT("ว",visit.dr),'') as provider`), 'visit.pttype_std as instype', 'visit.no_ptt as insid', 'triage.e as gcs_e', 'triage.v as gcs_v', 'triage.m as gcs_m', 'triage.gcs', 'triage.o2sat', 'triage.pupil_lt as pupil_left', 'triage.pupil_rt as pupil_right', db.raw('IF(visit.period>1,2,1) AS intime'), 'visit.cost as price', 'visit.opd_result_hdc as typeout', db.raw('IF(visit.hospmain=? OR visit.`add`=?,1,2) AS location', [hcode, '4001']), db.raw('concat(visit.date, " " , visit.time) as d_update'))
+            .whereNotIn('visit.status', [8, 20]);
+        let result = await query.orderBy('visit.date', 'desc');
+        result = result.map((row) => {
+            row.clinic_code = row.clinic_code || row.clinic;
+            row.clinic_type = [1, 40].includes(row?.clinic_local_code) ? 'E' : 'G';
+            row.triage_level = row?.triage_level == '0' ? 'N' : row?.triage_level;
+            row.result_code = row.typeout;
+            if (row.time_up) {
+                row.time_finished = (0, dayjs_1.default)(row.date_serv).format('YYYY-MM-DD HH:mm:ss') + ' ' + row.time_up;
+            }
+            delete row.time_up;
+            row.register_type = '1';
+            row.typein = row?.type_visit == '1' ? '2' : '1';
+            delete row.type_visit;
+            return row;
+        });
+        return result;
     }
-    getDiagnosisOpd(db, visitno, hospCode = hisHospcode) {
-        return db('view_opd_dx_hdc as dx')
-            .select('dx.*')
+    async getDiagnosisOpd(db, visitno, hospCode = hisHospcode) {
+        let query = db('view_opd_dx_hdc as dx');
+        if (Array.isArray(visitno)) {
+            query.whereIn('SEQ', visitno);
+        }
+        else {
+            query.where('SEQ', visitno);
+        }
+        return await query.select('dx.*')
             .select(db.raw(' "IT" as codeset'))
             .select(db.raw(`case when substr(dx.DIAGCODE,1,1) in ('V','W','X','Y') then 4 else dx.DIAGTYPE end as dxtype`))
-            .where('SEQ', visitno)
             .orderBy('dxtype')
             .orderBy('dx.D_UPDATE')
             .limit(maxLimit);
@@ -170,17 +232,17 @@ class HisIHospitalModel {
         }
     }
     async getDiagnosisOpdVWXY(db, date) {
-        let sql = `SELECT hn, vn AS visitno, view_opd_dx.date, diag AS diagcode
-                , view_opd_dx.desc AS diag_name, short_eng AS en, short_thi AS thi
-                , view_opd_dx.type AS diag_type, dr_dx AS dr
-                , "IT" as codeset, lastupdate as d_update
-            FROM view_opd_dx WHERE vn IN (
-                SELECT vn FROM view_opd_dx 
-                WHERE date= ? AND LEFT(diag,1) IN ('V','W','X','Y'))
-                AND LEFT(diag,1) IN ('S','T','V','W','X','Y')
-            ORDER BY vn, type, lastupdate LIMIT ${maxLimit}`;
-        const result = await db.raw(sql, [date]);
-        return result[0];
+        let subQuery = db('view_opd_dx')
+            .select('vn')
+            .where('date', date)
+            .whereRaw(`LEFT(diag,1) IN ('V','W','X','Y')`);
+        let query = db('view_opd_dx').whereIn('vn', subQuery)
+            .whereRaw(`LEFT(diag,1) IN ('S','T','V','W','X','Y')`);
+        return await query.select('hn', 'vn AS visitno', 'view_opd_dx.date', 'diag AS diagcode', 'view_opd_dx.desc AS diag_name', 'short_eng AS en', 'short_thi AS thi', 'view_opd_dx.type AS diag_type', 'dr_dx AS dr', db.raw(' "IT" as codeset'), 'lastupdate as d_update')
+            .orderBy('vn')
+            .orderBy('type')
+            .orderBy('lastupdate')
+            .limit(maxLimit);
     }
     async getDiagnosisSepsisOpd(db, dateStart, dateEnd) {
         let sql = `SELECT hn, vn AS visitno, view_opd_dx.date, diag AS diagcode
@@ -286,7 +348,7 @@ class HisIHospitalModel {
         columnName = columnName === 'datedisc' ? 'disc' : columnName;
         let sql = db('view_ipd_ipd as ipd');
         if (['no_card', 'vn', 'hn', 'an'].indexOf(columnName) < 0) {
-            sql.whereRaw('LENGTH(ipd.refer)=5');
+            sql.whereRaw('LENGTH(ipd.refer) IN (5,9)');
         }
         if (Array.isArray(searchValue)) {
             sql.whereIn(columnName, searchValue);
@@ -299,13 +361,13 @@ class HisIHospitalModel {
             .select('ipd.hn as PID', 'ipd.vn as SEQ', 'ipd.an AS AN', 'ipd.hn', 'ipd.sex AS SEX')
             .select(db.raw('concat(ipd.admite, " " , ipd.time) as DATETIME_ADMIT'))
             .select('ipd.ward_std as WARDADMIT', 'ipd.ward_name as WARDADMITNAME', 'ipd.ward as WARD_LOCAL', 'ipd.pttype_std2 as INSTYPE')
-            .select(db.raw('case when ipd.refer="" then 1 else 3 end as TYPEIN '))
+            .select(db.raw("case when ipd.refer='' then 1 else 3 end as TYPEIN "))
             .select('ipd.refer as REFERINHOSP')
             .select(db.raw('1 as CAUSEIN'))
             .select('ipd.weight as ADMITWEIGHT', 'ipd.height as ADMITHEIGHT')
             .select(db.raw('concat(ipd.disc, " " , ipd.timedisc) as DATETIME_DISCH'))
             .select('ipd.ward_std as WARDDISCH', 'ipd.dischstatus as DISCHSTATUS', 'ipd.dischtype as DISCHTYPE', 'ipd.price', 'ipd.paid as PAYPRICE')
-            .select(db.raw('case when ipd.disc then ipd.ward_name else "" end as WARDDISCHNAME'))
+            .select(db.raw("case when ipd.disc then ipd.ward_name else '' end as WARDDISCHNAME"))
             .select(db.raw('0 as ACTUALPAY'))
             .select('ipd.dr_disc as PROVIDER')
             .select(db.raw('concat(ipd.disc, " " , ipd.timedisc) as D_UPDATE'))
@@ -317,9 +379,14 @@ class HisIHospitalModel {
         columnName = columnName === 'an' ? 'dx.AN' : columnName;
         columnName = columnName === 'pid' ? 'dx.PID' : columnName;
         columnName = columnName === 'cid' ? 'dx.CID' : columnName;
-        return db('view_ipd_dx_hdc as dx')
-            .select('dx.*', db.raw(' "IT" as codeset'))
-            .where(columnName, searchNo)
+        let query = db('view_ipd_dx_hdc as dx');
+        if (Array.isArray(searchNo)) {
+            query.whereIn(columnName, searchNo);
+        }
+        else {
+            query.where(columnName, searchNo);
+        }
+        return query.select('dx.*', db.raw(' "IT" as codeset'))
             .where('DIAGTYPE', '!=', '5')
             .orderBy('AN')
             .orderBy('DIAGTYPE')
@@ -340,24 +407,35 @@ class HisIHospitalModel {
         }
     }
     getProcedureIpd(db, an, hospCode = hisHospcode) {
-        return db('view_ipd_op as op')
-            .select(db.raw('"' + hcode + '" as HOSPCODE'))
+        let query = db('view_ipd_op as op');
+        if (Array.isArray(an)) {
+            query.whereIn('an', an);
+        }
+        else {
+            query.where('an', an);
+        }
+        return query.select(db.raw('? as HOSPCODE', [hospCode]))
             .select('hn as PID', 'an as AN', 'vn as SEQ')
             .select(db.raw('concat(admite, " " , timeadmit) as DATETIME_ADMIT'))
             .select('clinic_std as WARDSTAY', 'op as PROCEDCODE', 'desc as PROCEDNAME', 'dr as PROVIDER', 'price as SERVICEPRICE', 'cid as CID', 'lastupdate as D_UPDATE')
-            .where('an', an)
             .limit(maxLimit);
     }
     getChargeIpd(db, an, hospCode = hisHospcode) {
-        return db('ipd_charge')
-            .select(db.raw('"' + hcode + '" as hospcode'))
-            .where({ an })
+        let query = db('ipd_charge');
+        if (Array.isArray(an)) {
+            query.whereIn('an', an);
+        }
+        else {
+            query.where('an', an);
+        }
+        return query
+            .select(db.raw('? as hospcode', [hospCode]))
             .limit(maxLimit);
     }
     async getDrugIpd(db, an, hospCode = hisHospcode) {
         try {
             return await db('pharmacy.view_supreme_prescriptiondetail as drug')
-                .select(db.raw('"' + hcode + '" as hospcode'), 'hn as pid', 'an', 'cid', db.raw("date_format(dateadm,'%Y-%m-%d %H:%i:%s') as DATETIME_ADMIT"), 'prioritycode as TYPEDRUG', 'ward_standard as WARDSTAY', 'orderitemcode as DID', 'orderitemname as DNAME', 'orderqty as AMOUNT', 'orderunitcode as UNIT', 'startdate as DATESTART', 'enddate as DATEFINISH', 'totalprice as DRUGPRICE', 'freetext2 as drug_usage', 'tmtcode as DID_TMT', 'tmtcode as tmt', 'tmtcode as DIDSTD', 'dr_disc as provider', 'lastmodified as D_UPDATE')
+                .select(db.raw('? as hospcode', [hospCode]), 'hn as pid', 'an', 'cid', db.raw("date_format(dateadm,'%Y-%m-%d %H:%i:%s') as DATETIME_ADMIT"), 'prioritycode as TYPEDRUG', 'ward_standard as WARDSTAY', 'orderitemcode as DID', 'orderitemname as DNAME', 'orderqty as AMOUNT', 'orderunitcode as UNIT', 'startdate as DATESTART', 'enddate as DATEFINISH', 'totalprice as DRUGPRICE', 'freetext2 as drug_usage', 'tmtcode as DID_TMT', 'tmtcode as tmt', 'tmtcode as DIDSTD', 'dr_disc as provider', 'lastmodified as D_UPDATE')
                 .where({ an, prioritycode: 'H' })
                 .where('orderqty', '>', 0)
                 .limit(1000);
@@ -368,25 +446,101 @@ class HisIHospitalModel {
         }
     }
     getAccident(db, visitNo, hospCode = hisHospcode) {
-        return db('accident')
-            .select('*')
-            .select(db.raw('"' + hcode + '" as hospcode'))
-            .where('vn', visitNo)
-            .limit(maxLimit);
+        let query = db('opd_visit as visit')
+            .leftJoin('opd_vs as vs', 'visit.vn', 'vs.vn')
+            .leftJoin('er_triage as triage', 'visit.vn', 'triage.vn');
+        if (Array.isArray(visitNo)) {
+            query.whereIn('visit.vn', visitNo);
+        }
+        else {
+            query.where('visit.vn', visitNo);
+        }
+        return query.select(db.raw('? as hospcode', [hospCode]), 'visit.hn as hn', 'visit.vn as vn', 'visit.vn as seq', db.raw('concat(visit.date, " ", visit.time) as datetime_serv'), 'vs.date_ill as datetime_ae', 'vs.bp as sbp', 'vs.bp1 as dbp', 'vs.puls as pulse', 'vs.rr as rr', 'vs.weigh as weight', 'vs.high as height', 'vs.t as temperature', 'triage.e as coma_eye', 'triage.v as coma_verbal', 'triage.m as coma_motor', 'triage.gcs as gcs', 'visit.emg as urgency')
+            .groupBy('visit.vn');
     }
     getDrugAllergy(db, hn, hospCode = hisHospcode) {
         return db('view_drug_allergy')
             .select('*')
-            .select(db.raw('"' + hcode + '" as hospcode'))
+            .select(db.raw('? as hospcode', [hospCode]))
             .where('hn', hn)
             .limit(maxLimit);
     }
-    getAppointment(db, visitNo, hospCode = hisHospcode) {
-        return db('view_opd_fu')
-            .select('*')
-            .select(db.raw('"' + hcode + '" as hospcode'))
-            .where('vn', "=", visitNo)
-            .limit(maxLimit);
+    async getAppointment(db, columnName, searchValue, lastupdateLimit = null) {
+        const colMap = {
+            fu_date: "fu_date",
+            visit_date: "date",
+            visitno: "vn",
+            visitNo: "vn",
+            hn: "hn",
+            vn: "vn",
+            an: "an"
+        };
+        const mapped = colMap[columnName] || null;
+        if (!mapped) {
+            throw new Error(`Invalid columnName: ${columnName}`);
+        }
+        if (columnName === "fu_date" || columnName === "visit_date") {
+            if (Array.isArray(searchValue)) {
+                searchValue = searchValue.map((d) => (0, dayjs_1.default)(d).format("YYYY-MM-DD"));
+            }
+            else {
+                searchValue = (0, dayjs_1.default)(searchValue).format("YYYY-MM-DD");
+            }
+        }
+        lastupdateLimit = lastupdateLimit || (0, dayjs_1.default)().subtract(120, 'minutes').format('YYYY-MM-DD HH:mm:ss');
+        let query = db({ o: "view_opd_fu" });
+        if (Array.isArray(searchValue)) {
+            query = query.whereIn(mapped, searchValue);
+        }
+        else {
+            query = query.where(mapped, searchValue);
+        }
+        query = query
+            .select([
+            db.raw("? as hospcode", [hisHospcode]),
+            db.raw("ref AS appointment_id"),
+            "hn", "an", "vn", db.raw("? as visit_vn", [null]), 'cid',
+            db.raw("0 AS isvisited"),
+            db.raw("CONCAT(date,' ',time) AS visit_date"),
+            db.raw("fu_date AS apdate"),
+            db.raw("fu_time AS aptime"),
+            db.raw("fu_dep AS clinic"),
+            db.raw("fu_dep_name AS clinicName"),
+            db.raw('fu_dep_standard as clinic_standard'),
+            db.raw("fu_dr AS dr_code"),
+            db.raw("fu_dr_name AS dr_name"),
+            db.raw("dr AS provider"),
+            db.raw("CONCAT(title,name,' ',surname) AS pt_name"),
+            db.raw("? AS cause", [null]),
+            "detail_js",
+            db.raw("? AS prepare_text", ['']),
+            db.raw("? AS lab", [null]),
+            db.raw("? AS xray", [null]),
+            "fu_dep_building", "fu_dep_floor",
+            db.raw("? AS apvisit_area", [null]),
+            db.raw("CASE WHEN iscancel = 1 THEN 0 ELSE 1 END AS isactive"),
+            db.raw("iscancel as isactive"),
+            db.raw("lastupdate as d_update")
+        ])
+            .whereNotNull("fu_date")
+            .whereRaw("date < fu_date")
+            .whereRaw("(lastupdate < ? OR (lastupdate IS NULL AND inp_date < ?))", [lastupdateLimit, lastupdateLimit]);
+        const rows = await query.orderBy(["fu_date", "time"]).limit(5000);
+        for (let row of rows) {
+            let detailList = Array.isArray(row.detail_js) ? row.detail_js : JSON.parse(row.detail_js);
+            detailList = (detailList || []).filter((item) => item?.text && typeof item.text === 'string' && item.text.trim() !== '');
+            for (let detail of detailList) {
+                row.prepare_text = (row.prepare_text ? '\n' : '')
+                    + (detailList.length > 1 ? '-' : '')
+                    + detail.text;
+            }
+            row.apvisit_area = (row.fu_dep_building ? row.fu_dep_building : '') + (row.fu_dep_floor ? ' ชั้น ' + row.fu_dep_floor : '');
+            row.visit_date = (0, dayjs_1.default)(row.visit_date).format('YYYY-MM-DD HH:mm:ss');
+            delete row.fu_dep_building;
+            delete row.fu_dep_floor;
+            delete row.detail_js;
+        }
+        return rows;
     }
     async getReferHistory(db, columnName, searchNo, hospCode = hisHospcode) {
         columnName = columnName === 'visitNo' ? 'refer.vn' : ('refer.' + columnName);
@@ -444,13 +598,13 @@ class HisIHospitalModel {
             .limit(maxLimit);
     }
     getReferResult(db, visitDate, hospCode = hisHospcode) {
-        visitDate = moment(visitDate).format('YYYY-MM-DD');
+        visitDate = (0, dayjs_1.default)(visitDate).format('YYYY-MM-DD');
         return db('view_opd_visit as visit')
             .leftJoin('refer_in', 'visit.vn', 'refer_in.vn')
             .select(db.raw(`(select hcode from sys_hospital) as HOSPCODE`), 'visit.refer as HOSP_SOURCE', 'visit.refer_no as REFERID_SOURCE', db.raw('concat(visit.refer,visit.refer_no) as REFERID_PROVINCE'), 'visit.date as DATETIME_IN', 'visit.hn as PID_IN', 'visit.vn as SEQ_IN', 'visit.ipd_an as AN_IN', 'visit.no_card as CID_IN', 'refer_in.refer_in as REFERID', 'visit.dx1 as detail', 'visit.dr_note as reply_diagnostic', 'visit.lastupdate as reply_date', db.raw('1 as REFER_RESULT'), db.raw(`concat(visit.date,' ',visit.time) as D_UPDATE`), 'visit.dr as PROVIDER', 'visit.dr')
             .where('visit.date', visitDate)
             .where('visit.refer', '!=', hospCode)
-            .where(db.raw('length(visit.refer)=5'))
+            .where(db.raw('length(visit.refer) IN (5,9)'))
             .groupBy('visit.vn')
             .limit(maxLimit);
     }
@@ -471,30 +625,6 @@ class HisIHospitalModel {
             .where(columnName, "=", searchNo)
             .limit(maxLimit);
     }
-    countBedNo(db) {
-        return db('app_nis.bed').count('* as total_bed').first();
-    }
-    async getBedNo(db, bedno = null, start = -1, limit = 1000) {
-        let query = db('app_nis.bed');
-        if (start >= 0) {
-            query = query.offset(start).limit(limit);
-        }
-        query = query.select('bed_id', 'ward_code as wardcode', 'bed_name', db.raw(`CONCAT(ward_code, '-',bed_number) as bedno`), 'room as roomno', 'bed_status as isactive', db.raw(`
-            CASE 
-                WHEN std_type = 2 THEN 'ICU'
-                WHEN std_type = 3 THEN 'SEMIICU'
-                WHEN std_type = 4 THEN 'STROKE'
-                WHEN bed_type = 2 THEN 'S'
-                WHEN bed_type = 5 THEN 'CLIP'
-                WHEN bed_name LIKE '%รอคลอด%' THEN 'LR'
-                ELSE 'N'
-            END as bed_type
-        `)).where('bed_status', 1);
-        if (bedno) {
-            query = query.whereRaw(`CONCAT(ward_code, '-',bed_number) = ?`, bedno);
-        }
-        return await query;
-    }
     sumReferIn(db, dateStart, dateEnd) {
         return db('opd_visit as visit')
             .select('visit.date')
@@ -502,76 +632,57 @@ class HisIHospitalModel {
             .whereBetween('visit.date', [dateStart, dateEnd])
             .whereNotNull('visit.refer')
             .where('visit.refer', '!=', hisHospcode)
-            .whereRaw('LENGTH(visit.refer)=5')
+            .whereRaw('LENGTH(visit.refer) IN (5,9)')
             .whereNotNull('visit.vn')
             .groupBy('visit.date');
     }
+    countBedNo(db) {
+        return db('app_nis.bed').count('* as total_bed').first();
+    }
+    async getBedNo(db, bedno = null, start = -1, limit = 1000) {
+        let query = db('app_nis.bed')
+            .leftJoin('hospdata.lib_ward as ward', 'bed.ward_code', 'ward.code');
+        if (start >= 0) {
+            query = query.offset(start).limit(limit);
+        }
+        query = query.select('bed.bed_id', 'bed.ward_code as wardcode', 'bed.bed_name', db.raw(`CONCAT(bed.ward_code, '-', bed.bed_number) as bedno`), 'bed.room as roomno', 'bed.moph_code as std_code', 'ward.moph_code as ward_std_code', 'bed.bed_status as isactive')
+            .whereNotNull('bed.ward_code')
+            .whereNotIn('bed.ward_code', ['0', '']);
+        if (bedno) {
+            query = query.whereRaw(`CONCAT(bed.ward_code, '-',bed.bed_number) = ?`, bedno);
+        }
+        const result = await query;
+        return result.map((item) => {
+            item = {
+                ...item,
+                std_code: item.std_code ? item.std_code.trim() : (item.ward_std_code || '199100')
+            };
+            delete item.ward_std_code;
+            return item;
+        });
+    }
     concurrentIPDByWard(db, date) {
-        const dateAdmitLimit = moment(date).subtract(1, 'year').format('YYYY-MM-DD');
-        let sql = db('view_ipd_ipd as ip')
-            .select('ip.ward as wardcode', 'ward_name as wardname', db.raw('SUBSTRING(ip.ward_std,2,2) as clinic'));
-        if (date.length > 10) {
-            const dateStart = moment(date).locale('TH').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
-            const dateEnd = moment(date).locale('TH').endOf('hour').format('YYYY-MM-DD HH:mm:ss');
-            sql = sql.select(db.raw('SUM(CASE WHEN ip.dateadm BETWEEN ? AND ? THEN 1 ELSE 0 END) AS new_case', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? THEN 1 ELSE 0 END) AS discharge', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != "" THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? THEN adjrw ELSE 0 END) AS adjrw', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? AND LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death', [dateStart, dateEnd]))
-                .count('* as cases')
-                .sum('ip.pday as los')
-                .whereRaw('ip.dateadm <= ?', [dateStart])
-                .whereRaw('(ip.disc IS NULL OR ip.datedsc BETWEEN ? AND ?)', [dateStart, dateEnd])
-                .andWhere(function () {
-                this.whereNull('ip.disc').orWhere('ip.disc', '>=', date);
-            });
-        }
-        else {
-            date = moment(date).format('YYYY-MM-DD');
-            sql = sql.select(db.raw('SUM(CASE WHEN ip.admite = ? THEN 1 ELSE 0 END) AS new_case', [date]), db.raw('SUM(CASE WHEN ip.disc = ? THEN 1 ELSE 0 END) AS discharge', [date]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != "" THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.disc = ? THEN adjrw ELSE 0 END) AS adjrw', [date]), db.raw('SUM(CASE WHEN LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death'))
-                .count('* as cases')
-                .sum('ip.pday as los')
-                .where('ip.admite', '<=', date)
-                .andWhere(function () {
-                this.whereNull('ip.disc').orWhere('ip.disc', '>=', date);
-            });
-        }
+        const dateAdmitLimit = (0, dayjs_1.default)(date).subtract(1, 'year').format('YYYY-MM-DD');
+        const dateStart = (0, dayjs_1.default)(date).locale('th').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        const dateEnd = (0, dayjs_1.default)(date).locale('th').endOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        let sql = db('view_ipd_ipd4 as ip')
+            .select('ip.ward as wardcode', 'ward_name as wardname', db.raw('SUBSTRING(ip.ward_std,2,2) as clinic'), db.raw('SUM(CASE WHEN ip.dateadm BETWEEN ? AND ? THEN 1 ELSE 0 END) AS new_case', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.disc_and_estimate BETWEEN ? AND ? THEN 1 ELSE 0 END) AS discharge', [dateStart, dateEnd]), db.raw("SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != '' THEN 1 ELSE 0 END) AS referin"), db.raw('SUM(CASE WHEN ip.disc_and_estimate BETWEEN ? AND ? THEN adjrw ELSE 0 END) AS adjrw', [dateStart, dateEnd]), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='2' THEN 1 ELSE 0 END) AS icu`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='3' THEN 1 ELSE 0 END) AS semi`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='5' THEN 1 ELSE 0 END) AS burn`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3) IN ('601','602') THEN 1 ELSE 0 END) AS imc`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3)='604' THEN 1 ELSE 0 END) AS minithanyaruk`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3)='607' THEN 1 ELSE 0 END) AS homeward`), db.raw('SUM(CASE WHEN ip.disc_and_estimate BETWEEN ? AND ? AND LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death', [dateStart, dateEnd]))
+            .count('* as cases')
+            .sum('ip.pday as los')
+            .whereRaw('ip.dateadm <= ?', [dateStart])
+            .whereRaw('(ip.disc_and_estimate IS NULL OR ip.disc_and_estimate BETWEEN ? AND ?)', [dateStart, dateEnd])
+            .andWhere(function () {
+            this.whereNull('ip.disc_and_estimate').orWhere('ip.disc_and_estimate', '>=', dateEnd);
+        });
         sql = sql.where('ip.admite', '>', dateAdmitLimit)
             .whereRaw('ip.ward is not null and ip.ward>0');
-        console.log(sql.groupBy('ip.ward').orderBy('ip.ward').toString());
         return sql.groupBy('ip.ward').orderBy('ip.ward');
     }
-    concurrentIPDByClinic_(db, date) {
-        const dateAdmitLimit = moment(date).subtract(1, 'year').format('YYYY-MM-DD');
-        let sql = db('view_ipd_ipd as ip')
-            .select('clinic_hdc_code as cliniccode', 'clinic_hdc_name as clinicname');
-        if (date.length > 10) {
-            const dateStart = moment(date).locale('TH').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
-            const dateEnd = moment(date).locale('TH').endOf('hour').format('YYYY-MM-DD HH:mm:ss');
-            sql = sql.select(db.raw('SUM(CASE WHEN ip.dateadm BETWEEN ? AND ? THEN 1 ELSE 0 END) AS new_case', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? THEN 1 ELSE 0 END) AS discharge', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != "" THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? THEN adjrw ELSE 0 END) AS adjrw', [dateStart, dateEnd]), db.raw('SUM(CASE WHEN ip.datedsc BETWEEN ? AND ? AND LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death', [dateStart, dateEnd]))
-                .count('* as cases')
-                .sum('ip.pday as los')
-                .whereRaw('ip.dateadm <= ?', [dateStart])
-                .whereRaw('(ip.disc IS NULL OR ip.datedsc BETWEEN ? AND ?)', [dateStart, dateEnd])
-                .andWhere(function () {
-                this.whereNull('ip.disc').orWhere('ip.disc', '>=', date);
-            });
-        }
-        else {
-            date = moment(date).format('YYYY-MM-DD');
-            sql = sql.select(db.raw('SUM(CASE WHEN ip.admite = ? THEN 1 ELSE 0 END) AS new_case', [date]), db.raw('SUM(CASE WHEN ip.disc = ? THEN 1 ELSE 0 END) AS discharge', [date]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != "" THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.disc = ? THEN adjrw ELSE 0 END) AS adjrw', [date]), db.raw('SUM(CASE WHEN LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death'))
-                .count('* as cases')
-                .sum('ip.pday as los')
-                .where('ip.admite', '<=', date)
-                .andWhere(function () {
-                this.whereNull('ip.disc').orWhere('ip.disc', '>=', date);
-            });
-        }
-        sql = sql.where('ip.admite', '>', dateAdmitLimit);
-        console.log('concurrentIPDByClinic => ', sql.groupBy('cliniccode').orderBy('cliniccode').toString());
-        return sql.groupBy('cliniccode').orderBy('cliniccode');
-    }
     concurrentIPDByClinic(db, date) {
-        const dateAdmitLimit = moment(date).subtract(1, 'year').format('YYYY-MM-DD');
-        date = moment(date).format('YYYY-MM-DD');
+        const dateAdmitLimit = (0, dayjs_1.default)(date).subtract(1, 'year').format('YYYY-MM-DD');
+        date = (0, dayjs_1.default)(date).format('YYYY-MM-DD');
         let sql = db('view_ipd_ipd as ip')
-            .select('clinic_hdc_name as clinicname', db.raw('CASE WHEN clinic_hdc_code IS NULL OR clinic_hdc_code=\'\' OR clinic_hdc_code=\'99\' THEN SUBSTRING(ward_std,2,2) ELSE clinic_hdc_code END AS cliniccode'), db.raw('SUM(CASE WHEN ip.admite = ? THEN 1 ELSE 0 END) AS new_case', [date]), db.raw('SUM(CASE WHEN ip.disc = ? THEN 1 ELSE 0 END) AS discharge', [date]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != "" THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.disc = ? THEN adjrw ELSE 0 END) AS adjrw', [date]), db.raw('SUM(CASE WHEN LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death'))
+            .select('clinic_hdc_name as clinicname', db.raw('CASE WHEN clinic_hdc_code IS NULL OR clinic_hdc_code=\'\' OR clinic_hdc_code=\'99\' THEN SUBSTRING(ward_std,2,2) ELSE clinic_hdc_code END AS cliniccode'), db.raw('SUM(CASE WHEN ip.admite = ? THEN 1 ELSE 0 END) AS new_case', [date]), db.raw('SUM(CASE WHEN ip.disc = ? THEN 1 ELSE 0 END) AS discharge', [date]), db.raw('SUM(CASE WHEN ip.refer IS NOT NULL AND ip.refer != \'\' THEN 1 ELSE 0 END) AS referin'), db.raw('SUM(CASE WHEN ip.disc = ? THEN adjrw ELSE 0 END) AS adjrw', [date]), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='2' THEN 1 ELSE 0 END) AS icu`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='3' THEN 1 ELSE 0 END) AS semi`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='4' THEN 1 ELSE 0 END) AS stroke`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,1)='5' THEN 1 ELSE 0 END) AS burn`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3) IN ('601','602') THEN 1 ELSE 0 END) AS imc`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3)='604' THEN 1 ELSE 0 END) AS minithanyaruk`), db.raw(`SUM(CASE WHEN SUBSTRING(ip.moph_code,4,3)='607' THEN 1 ELSE 0 END) AS homeward`), db.raw('SUM(CASE WHEN LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death'))
             .count('* as cases')
             .sum('ip.pday as los')
             .whereBetween('ip.admite', [dateAdmitLimit, date])
@@ -581,14 +692,182 @@ class HisIHospitalModel {
         return sql.groupBy('cliniccode').orderBy('cliniccode');
     }
     sumOpdVisitByClinic(db, date) {
+        date = (0, dayjs_1.default)(date).format('YYYY-MM-DD');
         let sql = db('view_opd_visit as visit')
-            .select('visit.date', db.raw('CASE WHEN clinic_std IS NULL OR clinic_std = "" THEN "99" ELSE SUBSTRING(visit.clinic_std, 2, 2) END as cliniccode'), 'visit.dxclinic_name as clinicname', db.raw('SUM(CASE WHEN visit.ipd_an IS NULL OR visit.ipd_an = "" THEN 0 ELSE 1 END) AS admit'))
+            .select('visit.date', db.raw("CASE WHEN clinic_std IS NULL OR clinic_std = '' THEN '99' ELSE SUBSTRING(visit.clinic_std, 2, 2) END as cliniccode"), 'visit.dxclinic_name as clinicname', db.raw("SUM(CASE WHEN visit.ipd_an IS NULL OR visit.ipd_an = '' THEN 0 ELSE 1 END) AS admit"))
             .count('* as cases')
             .where('visit.date', date);
         return sql.groupBy('cliniccode').orderBy('cliniccode');
     }
-    getVisitForMophAlert(db, date) {
-        return [];
+    async getVisitForMophAlert(db, date, isRowCount = false, startRow = -1, limit = 100) {
+        date = (0, dayjs_1.default)(date).locale('th').format('YYYY-MM-DD');
+        const isMSSQL = dbClient === 'mssql';
+        const isPostgreSQL = dbClient === 'pg' || dbClient === 'postgres' || dbClient === 'postgresql';
+        const isOracle = dbClient === 'oracledb' || dbClient === 'oracle';
+        const lengthCheck = isMSSQL
+            ? 'LEN(no_card) = 13'
+            : 'LENGTH(no_card) = 13';
+        const locateCheck = isMSSQL
+            ? "CHARINDEX('เสียชีวิต', opd_result) = 0"
+            : isPostgreSQL
+                ? "POSITION('เสียชีวิต' IN opd_result) = 0"
+                : isOracle
+                    ? "INSTR(opd_result, 'เสียชีวิต') = 0"
+                    : "LOCATE('เสียชีวิต', opd_result) = 0";
+        let query = db('hospdata.view_opd_visit')
+            .where('date', date)
+            .where('visit_grp', 'not in', [16, 19, 7, 3, 13, 7])
+            .where('status', 'not in', [3, 6, 7, 8, 9, 1112, 16, 20, 21, 52, 0, 98, 99])
+            .whereRaw(lengthCheck)
+            .whereRaw(locateCheck)
+            .whereNotIn('dep', [30, 1208, 1209, 1210, 1211, 1213])
+            .where('opd_age', '>', 12)
+            .where('opd_age_type', 1);
+        if (isRowCount) {
+            return query.countDistinct('vn as row_count').first();
+        }
+        else {
+            if (startRow >= 0) {
+                query = query.offset(startRow).limit(limit);
+            }
+            let opdVisit = [];
+            let ipdVisit = [];
+            opdVisit = await query.select('hn', 'vn', 'no_card as cid', db.raw("CASE WHEN dep IN (1,40) THEN 'ER' ELSE 'OPD' END as department_type"), 'dep as department_code', 'dep_name as department_name', db.raw('date(date) as date_service'), db.raw('time as time_service'), 'status', 'opd_result as service_status')
+                .groupBy('dep', 'hn');
+            if (startRow < 1) {
+                ipdVisit = await db('hospdata.view_ipd_ipd')
+                    .where('disc', date)
+                    .whereRaw(lengthCheck)
+                    .where('age', '>', 12)
+                    .where('age_type', 1)
+                    .select('hn', 'vn', 'no_card as cid', db.raw("? as department_type", ['IPD']), 'ward as department_code', 'ward_name as department_name', db.raw('date(disc) as date_service'), db.raw('timedisc as time_service'));
+            }
+            return [...opdVisit, ...ipdVisit];
+        }
+    }
+    async opdVisitTime(db, visitNo) {
+        let result;
+        result = await db('view_opd_visit')
+            .whereIn('vn', visitNo);
+        const serviceTime = result.map((row) => {
+            const time_start = (0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time;
+            return {
+                stage_code: 'SERVICE',
+                vn: row.vn,
+                time_start
+            };
+        });
+        result = await db('opd_vs')
+            .whereIn('vn', visitNo).groupBy('vn');
+        const opdVS = result.map((row) => {
+            const time_start = row?.time_vs1 ? ((0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time_vs1) : null;
+            return {
+                stage_code: 'SCR',
+                reference_type: 'NURSE',
+                vn: row.vn,
+                time_start,
+                time_end: row?.nurse_end_at
+            };
+        });
+        result = await db('opd_nurse_advice')
+            .whereIn('vn', visitNo).groupBy('vn');
+        const nurseExit = result.map((row) => {
+            return {
+                stage_code: 'NEXIT',
+                reference_type: 'NURSE',
+                vn: row.vn,
+                time_start: row?.adive_start_at,
+                time_end: row?.adive_datetime
+            };
+        });
+        result = await db('opd_treatment')
+            .whereIn('vn', visitNo)
+            .where('type_data', 'DR');
+        const drTime = result.map((row) => {
+            return {
+                stage_code: 'PE',
+                vn: row.vn,
+                reference_type: 'DR',
+                reference_code: row.dr,
+                time_start: row.date
+            };
+        });
+        result = await db('lab_result')
+            .select('*')
+            .max('date_result as max_date_result')
+            .whereIn('vn', visitNo)
+            .groupBy('vn');
+        result = result.map((row) => {
+            const time_start = (0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + (row.time_confirm || row.time_request);
+            return {
+                stage_code: 'LAB',
+                reference_type: 'ORDNO',
+                reference_code: row.lab_no,
+                vn: row.vn,
+                time_start,
+                time_end: row.max_date_result || row.date_result
+            };
+        });
+        let investTime = result;
+        result = await db('view_xray_request_item')
+            .select('*')
+            .max('ris_result as max_ris_result')
+            .whereIn('vn', visitNo)
+            .whereNull('cancel_date')
+            .groupBy('id');
+        result = result.map((row) => {
+            return {
+                stage_code: 'XRAY',
+                reference_type: 'ORDNO',
+                reference_code: row.id,
+                vn: row.vn,
+                time_start: row.ris_get || ((0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time),
+                time_end: row.max_ris_result || row.ris_result
+            };
+        });
+        investTime = [...investTime, ...result];
+        result = await db('pharmacy_opd_drug_pay')
+            .whereIn('vn', visitNo)
+            .where('iscancel', 0);
+        const drugTime = result.map((row) => {
+            const time_start = (0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time_inp;
+            return {
+                stage_code: 'DRUG',
+                reference_type: 'ORDNO',
+                reference_code: row.code_pay,
+                vn: row.vn,
+                time_start,
+                time_end: row.time_pay ? ((0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time_pay) : null
+            };
+        });
+        result = await db('finance_bill')
+            .whereIn('vn', visitNo)
+            .where('iscancel', 0);
+        const billingData = result.map((row) => {
+            const time_start = (0, dayjs_1.default)(row.date).format('YYYY-MM-DD') + ' ' + row.time;
+            return {
+                stage_code: 'BILL',
+                vn: row.vn,
+                time_start,
+            };
+        });
+        let data = [...serviceTime, ...opdVS, ...drTime, ...nurseExit, ...drugTime, ...investTime, ...billingData]
+            .map((row) => {
+            const rawCheck = row.time_end || row.time_start || null;
+            if (row?.time_start) {
+                row.time_start = (0, dayjs_1.default)(row.time_start).format('YYYY-MM-DD HH:mm:ss');
+            }
+            if (row?.time_end) {
+                row.time_end = (0, dayjs_1.default)(row.time_end).format('YYYY-MM-DD HH:mm:ss');
+            }
+            return {
+                ...row,
+                time_check: rawCheck ? (0, dayjs_1.default)(rawCheck).format('YYYY-MM-DD HH:mm:ss') : null,
+            };
+        })
+            .filter((row) => row.time_check !== null)
+            .sort((a, b) => (a.time_check > b.time_check ? 1 : -1));
+        return data;
     }
 }
 exports.HisIHospitalModel = HisIHospitalModel;

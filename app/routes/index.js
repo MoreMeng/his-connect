@@ -1,30 +1,51 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../utils/dayjs"));
 const http_status_codes_1 = require("http-status-codes");
 let shell = require("shelljs");
 var crypto = require('crypto');
 var fs = require('fs');
-const jwt_1 = require("./../plugins/jwt");
-var jwt = new jwt_1.Jwt();
+const { execFile } = require('child_process');
+const moph_refer_1 = require("../middleware/moph-refer");
+const utils_1 = require("../utils/utils");
+const jwt_1 = require("../plugins/jwt");
+const jwt = new jwt_1.Jwt();
 const hisProvider = process.env.HIS_PROVIDER.toLowerCase();
 const resultText = './sent_result.txt';
 const router = (fastify, {}, next) => {
     var startServer = fastify.startServerTime;
     fastify.get('/', async (req, reply) => {
-        reply.send({
+        const runtimeEnv = await (0, utils_1.detectRuntimeEnvironment)();
+        let returnData = {
             status: 200, statusCode: 200, ok: true,
-            date: moment().format('YYYY-MM-DD HH:mm:ss'),
+            date: (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss'),
             apiName: global.appDetail.name,
             version: global.appDetail.version,
             subVersion: global.appDetail.subVersion,
+            runtime: runtimeEnv,
+            nodeVersion: process.version,
             apiStartTime: global.apiStartTime
-        });
+        };
+        const decodedToken = await decodeToken(req);
+        if (decodedToken && decodedToken.uid) {
+            const os = await (0, utils_1.osDetail)();
+            returnData = {
+                ...returnData,
+                os_platform: os?.os || os?.platform,
+                os_version: (os?.release ? (os.release + ' ') : '') + os.version,
+                ip: os?.ip,
+                freeMemory: os?.freeMemory
+            };
+        }
+        reply.send(returnData);
     });
     fastify.post('/', { preHandler: [fastify.authenticate] }, async (req, reply) => {
         let res = {
             statusCode: 200,
-            date: moment().format('YYYY-MM-DD HH:mm:ss'),
+            date: (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss'),
             apiName: global.appDetail.name,
             version: global.appDetail.version,
             subVersion: global.appDetail.subVersion,
@@ -33,33 +54,42 @@ const router = (fastify, {}, next) => {
         };
         reply.send(res);
     });
-    fastify.get('/create-token/:source/:key', async (req, reply) => {
-        const ip = req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.ip;
+    fastify.get('/create-token/:source/:key/:code', {
+        config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+    }, async (req, reply) => {
+        const code = req.params.code || '';
+        const validCode = await (0, moph_refer_1.checkSignInCode)(code);
+        if (!validCode) {
+            reply.send({ ok: false, message: `invalid or expired code.` });
+            return;
+        }
         const source = req.params.source || '';
         const key = req.params.key || '';
-        const trust = req.headers.host.search('localhost|127.0.0.1|192.168.0.89') > -1 || ip.indexOf('203.157.') >= 0;
-        if (trust) {
+        if (isValidRequestKey(key)) {
             const token = fastify.jwt.sign({
                 uid: 0,
                 api: 'his-connect', source
             }, { expiresIn: '4h' });
-            reply.send({
-                statusCode: 200,
-                token, key
-            });
+            reply.send({ statusCode: 200, token, key });
         }
         else {
-            reply.send({ ok: false, message: `request unreliable.` });
+            reply.status(http_status_codes_1.StatusCodes.UNAUTHORIZED).send({ ok: false, message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED) });
         }
     });
-    fastify.get('/get-token/:key', async (req, reply) => {
-        const ip = req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.ip;
-        const source = req.params.source || '';
+    fastify.get('/get-token/:key/:code', {
+        config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+    }, async (req, reply) => {
+        const source = '';
         const key = req.params.key;
-        const trust = req.headers.host.search('localhost|127.0.0.1|192.168.0.89') > -1 || ip.indexOf('203.157.') >= 0;
-        if (trust) {
-            const now = moment().locale('th').format('YYYYMMDDTHHmmss');
-            var appkey = crypto.createHash('sha256').update(now + process.env.REQUEST_KEY).digest('hex');
+        const code = req.params.code || '';
+        const validCode = await (0, moph_refer_1.checkSignInCode)(code);
+        if (!validCode) {
+            reply.send({ ok: false, message: `invalid or expired code.` });
+            return;
+        }
+        if (isValidRequestKey(key)) {
+            const now = (0, dayjs_1.default)().locale('th').format('YYYYMMDDTHHmmss');
+            const appkey = crypto.createHash('sha256').update(now + process.env.REQUEST_KEY).digest('hex');
             var skey = crypto.createHash('md5').update(now + key).digest('hex');
             const token = fastify.jwt.sign({
                 uid: 0,
@@ -73,13 +103,20 @@ const router = (fastify, {}, next) => {
             });
         }
         else {
-            reply.send({ ok: false, message: `request unreliable.` });
+            reply.status(http_status_codes_1.StatusCodes.UNAUTHORIZED).send({ ok: false, message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED) });
         }
     });
-    fastify.get('/sign-token/:requestKey', async (req, reply) => {
+    fastify.get('/sign-token/:requestKey/:code', {
+        config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+    }, async (req, reply) => {
+        const code = req.params.code || '';
+        const validCode = await (0, moph_refer_1.checkSignInCode)(code);
+        if (!validCode) {
+            reply.send({ ok: false, message: `invalid or expired code.` });
+            return;
+        }
         const requestKey = req.params.requestKey || '??';
-        var hashRequestKey = crypto.createHash('md5').update(process.env.REQUEST_KEY).digest('hex');
-        if (requestKey === hashRequestKey) {
+        if (isValidRequestKey(requestKey)) {
             const token = fastify.jwt.sign({
                 api: 'his-connect'
             }, { expiresIn: '3h' });
@@ -122,12 +159,18 @@ const router = (fastify, {}, next) => {
         const requestKey = req.params.requestKey || '??';
         const status = req.body.status || 0;
         const province = req.body.province || 0;
-        var hashRequestKey = crypto.createHash('md5').update(process.env.REQUEST_KEY).digest('hex');
-        if (req.body.requestKey
-            && requestKey === hashRequestKey
+        if (isValidRequestKey(requestKey)
+            && isValidRequestKey(req.body.requestKey)
             && ((+status === 15 && +province === 0)
                 || ((+status === 25 || +status === 35) && +province === 1))) {
-            reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, config: process.env });
+            try {
+                const config = await readSafeConfig();
+                reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, config });
+            }
+            catch (error) {
+                console.error('get-config error:', error.message);
+                reply.status(http_status_codes_1.StatusCodes.INTERNAL_SERVER_ERROR).send({ statusCode: http_status_codes_1.StatusCodes.INTERNAL_SERVER_ERROR, message: 'Unable to read config' });
+            }
         }
         else {
             reply.status(http_status_codes_1.StatusCodes.UNAUTHORIZED).send({ statusCode: http_status_codes_1.StatusCodes.UNAUTHORIZED, message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED) });
@@ -137,26 +180,29 @@ const router = (fastify, {}, next) => {
         const requestKey = req.params.requestKey || '??';
         const province = req.body.province || 0;
         const userInfo = req.body.userInfo;
-        const body = req.body;
-        var hashRequestKey = crypto.createHash('md5').update(process.env.REQUEST_KEY).digest('hex');
-        if (userInfo && req.body.requestKey === hashRequestKey && requestKey === hashRequestKey
+        if (userInfo && isValidRequestKey(req.body.requestKey) && isValidRequestKey(requestKey)
             && ((+userInfo.status === 15 && +province === 0)
                 || ((+userInfo.status === 25 || +userInfo.status === 35) && +province === 1))) {
+            const body = sanitizeConfigBody(req.body);
+            if (!body) {
+                reply.status(http_status_codes_1.StatusCodes.BAD_REQUEST).send({ statusCode: http_status_codes_1.StatusCodes.BAD_REQUEST, message: 'Invalid config value' });
+                return;
+            }
             const configFileName = 'config';
             const configFileNameBak = configFileName + '_' +
-                moment().locale('th').format('YYYYMMDD_HHmmss') + '.bak';
+                (0, dayjs_1.default)().locale('th').format('YYYYMMDD_HHmmss') + '.bak';
             const resultRename = await renameFile(configFileName, configFileNameBak);
-            console.log('====> resultRename', resultRename, moment().locale('th').format('HH:mm:ss.SS'));
+            console.log('====> resultRename', resultRename, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
             const resultSaveConfig = await saveConfig(req.raw['ip'], body, userInfo, configFileName, configFileNameBak);
-            console.log('====> resultSaveConfig', resultSaveConfig, moment().locale('th').format('HH:mm:ss.SS'));
+            console.log('====> resultSaveConfig', resultSaveConfig, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
             if (+body.api.AUTO_RESTART === 1 && body.api.START_TOOL === 'pm2') {
                 reloadPM2(body.api)
                     .then(resultRestartPm2 => {
-                    console.log('====> resultRestartPM2', resultRestartPm2, moment().locale('th').format('HH:mm:ss.SS'));
+                    console.log('====> resultRestartPM2', resultRestartPm2, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
                     reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, message: resultRestartPm2 });
                 })
                     .catch(err => {
-                    console.log('====> resultRestartPM2', err, moment().locale('th').format('HH:mm:ss.SS'));
+                    console.log('====> resultRestartPM2', err, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
                     reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, message: err });
                 });
             }
@@ -225,7 +271,7 @@ const router = (fastify, {}, next) => {
         });
         reply.send({
             statusCode: 200,
-            date_response: moment().locale('th').format('YYYY-MM-DD HH:mm:ss'),
+            date_response: (0, dayjs_1.default)().locale('th').format('YYYY-MM-DD HH:mm:ss'),
             serviceName: 'HIS Connection API',
             startServer: startServer,
             hospcode: process.env.HOSPCODE,
@@ -252,7 +298,7 @@ const router = (fastify, {}, next) => {
     });
     fastify.get('/autosent-result', { preHandler: [fastify.authenticate] }, async (req, reply) => {
         try {
-            var contents = fs.readFileSync(resultText);
+            var contents = await fs.promises.readFile(resultText);
             reply.status(http_status_codes_1.StatusCodes.OK).send({
                 statusCode: http_status_codes_1.StatusCodes.OK,
                 is_set: process.env.NREFER_AUTO_SEND,
@@ -261,16 +307,64 @@ const router = (fastify, {}, next) => {
             });
         }
         catch (error) {
+            console.error('autosent-result error:', error.message);
             reply.status(http_status_codes_1.StatusCodes.NO_CONTENT).send({
                 statusCode: http_status_codes_1.StatusCodes.NO_CONTENT,
-                message: error.message
+                message: 'Result not available'
             });
         }
     });
+    const CONFIG_SECTIONS = ['hosp', 'api', 'db_his', 'db_refer', 'db_is', 'nrefer', 'notify', 'jwt'];
+    const CONFIG_KEY_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+    const CONFIG_UNSAFE_VALUE_PATTERN = /[\r\n[\]]/;
+    const SENSITIVE_CONFIG_KEY_PATTERN = /PASSWORD|SECRET|APIKEY|API_KEY|_KEY$|TOKEN/i;
+    function sanitizeConfigBody(rawBody) {
+        const sanitized = {};
+        for (const section of CONFIG_SECTIONS) {
+            const raw = rawBody?.[section];
+            if (raw === undefined || raw === null) {
+                sanitized[section] = {};
+                continue;
+            }
+            if (typeof raw !== 'object' || Array.isArray(raw)) {
+                return null;
+            }
+            const cleanSection = {};
+            for (const key of Object.keys(raw)) {
+                const value = raw[key];
+                if (!CONFIG_KEY_PATTERN.test(key)
+                    || (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+                    || CONFIG_UNSAFE_VALUE_PATTERN.test(String(value))) {
+                    return null;
+                }
+                cleanSection[key] = String(value);
+            }
+            sanitized[section] = cleanSection;
+        }
+        return sanitized;
+    }
+    async function readSafeConfig() {
+        const raw = await fs.promises.readFile('config', 'utf-8');
+        const result = {};
+        for (const line of raw.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//') || trimmed.startsWith('[')) {
+                continue;
+            }
+            const idx = trimmed.indexOf('=');
+            if (idx === -1) {
+                continue;
+            }
+            const key = trimmed.slice(0, idx).trim();
+            const value = trimmed.slice(idx + 1).trim();
+            result[key] = SENSITIVE_CONFIG_KEY_PATTERN.test(key) ? '••••••' : value;
+        }
+        return result;
+    }
     async function saveConfig(ip, body, userInfo, configFileName, configFileNameBak) {
         return new Promise(async (resolve, reject) => {
             let content = "// FIle: " + configFileName + "\r\n";
-            content += "// Date: " + moment().locale('th').format('YYYY-MM-DD HH:mm:ss') + "\r\n";
+            content += "// Date: " + (0, dayjs_1.default)().locale('th').format('YYYY-MM-DD HH:mm:ss') + "\r\n";
             content += "// ผู้แก้ไข " + userInfo.fullname + ' ' +
                 userInfo.position + userInfo.position_level + "\r\n";
             content += "// IP: " + ip + "\r\n";
@@ -354,17 +448,18 @@ const router = (fastify, {}, next) => {
         return new Promise(async (resolve, reject) => {
             const pm2Name = api.PM2_NAME === '' ? '' : api.PM2_NAME;
             const pm2Instance = +api.PM2_INSTANCE > 0 ? +api.PM2_INSTANCE : 1;
-            console.log(' ====> restart PM2:', pm2Name, moment().locale('th').format('HH:mm:ss.SS'));
+            if (pm2Name !== '' && !/^[\w-]{1,64}$/.test(pm2Name)) {
+                return reject(new Error('Invalid PM2_NAME'));
+            }
+            console.log(' ====> restart PM2:', pm2Name, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
             await shell.exec('tsc');
             await shell.exec("find ./app -name '*.map' -type f -delete");
             await shell.exec('pm2 flush');
-            const shellExecute1 = `pm2 scale ${pm2Name} ${pm2Instance}`;
-            await shell.exec(shellExecute1, (err, r) => {
-                console.log(' ====> shellScaling', shellExecute1, r, moment().locale('th').format('HH:mm:ss.SS'));
+            execFile('pm2', ['scale', pm2Name, String(pm2Instance)], (err, stdout, stderr) => {
+                console.log(' ====> shellScaling', pm2Name, pm2Instance, stdout || stderr, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
             });
-            const shellExecute2 = `pm2 restart ${pm2Name}`;
-            shell.exec(shellExecute2, (err, shellCode) => {
-                console.log(' ====> shellCode', shellExecute2, shellCode, err, moment().locale('th').format('HH:mm:ss.SS'));
+            execFile('pm2', ['restart', pm2Name], (err, stdout, stderr) => {
+                console.log(' ====> shellCode', pm2Name, stdout || stderr, err, (0, dayjs_1.default)().locale('th').format('HH:mm:ss.SSS'));
                 resolve(true);
             });
         });
@@ -381,26 +476,28 @@ const router = (fastify, {}, next) => {
             });
         });
     }
-    async function decodeToken(req) {
-        let token = null;
-        console.log('body', req.body);
-        if (req.body && req.body.token) {
-            token = req.body.token;
-        }
-        else if (req.headers.authorization && req.headers.authorization.split(' ')[0] === 'Bearer') {
-            token = req.headers.authorization.split(' ')[1];
-        }
-        console.log('token', token);
-        try {
-            req.authenDecoded = await jwt.verify(token);
-            console.log(req.authenDecoded);
-            return req.authenDecoded;
-        }
-        catch (error) {
-            console.log('jwtVerify', error);
-            return null;
-        }
-    }
     next();
+};
+function isValidRequestKey(requestKey) {
+    if (typeof requestKey !== 'string' || !process.env.REQUEST_KEY) {
+        return false;
+    }
+    const expected = crypto.createHash('md5').update(process.env.REQUEST_KEY).digest('hex');
+    const actual = Buffer.from(requestKey);
+    const expectedBuffer = Buffer.from(expected);
+    return actual.length === expectedBuffer.length && crypto.timingSafeEqual(actual, expectedBuffer);
+}
+const decodeToken = async (request) => {
+    const token = request.headers['authorization']?.split(' ')[1] || '';
+    if (!token) {
+        return null;
+    }
+    try {
+        const decoded = jwt.verify(token);
+        return decoded;
+    }
+    catch (error) {
+        return null;
+    }
 };
 module.exports = router;

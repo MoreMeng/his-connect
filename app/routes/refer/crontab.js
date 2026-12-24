@@ -1,17 +1,25 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const path = require("path");
-require('dotenv').config({ path: path.join(__dirname, '../../../config') });
+require('dotenv').config({
+    path: path.join(__dirname, '../../../config'),
+    quiet: true,
+    debug: false
+});
 var fastify = require('fastify');
-const moment = require("moment");
-const axios_1 = require("axios");
-const hismodel_1 = require("./../his/hismodel");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
+const axios_1 = __importDefault(require("axios"));
+const hismodel_1 = __importDefault(require("./../his/hismodel"));
 const moph_refer_1 = require("../../middleware/moph-refer");
+const authenticate_1 = require("../../middleware/authenticate");
+const utils_1 = require("../../utils/utils");
 var fs = require('fs');
+const ip = (0, utils_1.getIP)() || '127.0.0.1';
 const hcode = process.env.HOSPCODE;
 const resultText = 'sent_result.txt';
-const apiKey = process.env?.MOPH_ERP_APIKEY || process.env.NREFER_APIKEY || 'api-key';
-const secretKey = process.env?.MOPH_ERP_SECRETKEY || process.env.NREFER_SECRETKEY || 'secret-key';
 const backwardMonth = process.env.NREFER_DATA_BACKWARD_MONTH;
 const sendEveryMinute = Number(process.env.NREFER_AUTO_SEND_EVERY_MINUTE) || 5;
 let sentContent = '';
@@ -22,67 +30,63 @@ let crontabConfig = {
     subVersion: global.appDetail?.subVersion || ''
 };
 let db;
-const processSend = (request, reply, dbConn, config = {}) => {
+const processSend = async (dbConn, config = {}) => {
     db = dbConn;
     crontabConfig = { ...crontabConfig, ...config };
-    crontabConfig['client_ip'] = '127.0.0.1';
-    if (request) {
-        if (request.headers) {
-            crontabConfig['client_ip'] = request.headers['x-forwarded-for'] || request.headers['x-real-ip'] || request.ip || request.raw['ip'] || crontabConfig['client_ip'];
-        }
-        else {
-            crontabConfig['client_ip'] = request.ip || crontabConfig['client_ip'];
-        }
-    }
+    crontabConfig['client_ip'] = ip;
+    console.log((0, dayjs_1.default)().format('HH:mm:ss'), `Start 'nRefer' task on PID ${process.pid}`);
+    let result;
     if (crontabConfig?.service == 'ipdChecking') {
-        return ipdChecking(request, reply);
+        result = await ipdChecking();
     }
     else {
-        return sendMoph(request, reply, db);
+        result = await sendMoph(db);
     }
+    console.log('-'.repeat(70));
+    return result;
 };
-async function sendMoph(req, reply, db) {
-    const dateNow = moment().format('YYYY-MM-DD');
+async function sendMoph(db) {
+    const dateNow = (0, dayjs_1.default)().format('YYYY-MM-DD');
     sentContent = `${global.appDetail.name} v.${global.appDetail.version}-${global.appDetail.subVersion} ` +
-        moment().format('YYYY-MM-DD HH:mm:ss') + ' data:' + dateNow + "\r\n";
-    const resultToken = await getNReferToken(apiKey, secretKey);
-    if (resultToken && resultToken.statusCode == 200 && resultToken.token) {
+        (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss') + ' data:' + dateNow + "\r\n";
+    const resultToken = await (0, authenticate_1.getNReferToken)(ip);
+    nReferToken = resultToken || resultToken?.token || null;
+    if (nReferToken) {
         nReferToken = resultToken.token;
         sentContent += `token ${nReferToken}\r`;
     }
     else {
-        console.log('Get nRefer token error', resultToken.message);
+        console.error('Get nRefer token error');
         sentContent += `get token Error:` + JSON.stringify(resultToken) + `\r`;
         writeResult(resultText, sentContent);
         return false;
     }
-    const hourNow = +moment().get('hours');
-    const minuteNow = +moment().get('minutes');
+    const hourNow = +(0, dayjs_1.default)().get('hours');
+    const minuteNow = +(0, dayjs_1.default)().get('minutes');
     if ((hourNow == 1 || hourNow == 8 || hourNow == 12 || hourNow == 18 || hourNow == 22)
         && minuteNow - 1 < sendEveryMinute) {
-        const date = moment().subtract(1, 'days').format('YYYY-MM-DD');
+        const date = (0, dayjs_1.default)().subtract(1, 'days').format('YYYY-MM-DD');
         var [referOut, referResult] = await sendRefer(db, date);
     }
     else if (hourNow == 4 && minuteNow > (59 - sendEveryMinute)) {
-        let oldDate = moment(dateNow).subtract(1, 'months').format('YYYY-MM-DD');
+        let oldDate = (0, dayjs_1.default)(dateNow).subtract(1, 'months').format('YYYY-MM-DD');
         while (oldDate < dateNow) {
             var [referOut, referResult] = await sendRefer(db, oldDate);
-            oldDate = moment(oldDate).add(1, 'days').format('YYYY-MM-DD');
+            oldDate = (0, dayjs_1.default)(oldDate).add(1, 'days').format('YYYY-MM-DD');
         }
     }
     else if ([3, 14].indexOf(hourNow) >= 0 && minuteNow - 1 > sendEveryMinute) {
-        let oldDate = moment(dateNow).subtract(7, 'days').format('YYYY-MM-DD');
+        let oldDate = (0, dayjs_1.default)(dateNow).subtract(7, 'days').format('YYYY-MM-DD');
         while (oldDate < dateNow) {
             var [referOut, referResult] = await sendRefer(db, oldDate);
-            oldDate = moment(oldDate).add(1, 'days').format('YYYY-MM-DD');
+            oldDate = (0, dayjs_1.default)(oldDate).add(1, 'days').format('YYYY-MM-DD');
         }
     }
-    console.log(moment().format('HH:mm:ss'), process.pid, '='.repeat(60));
     var [referOut, referResult] = await sendRefer(db, dateNow);
     return { date: dateNow, referOut, referResult };
 }
 async function sendRefer(db, date) {
-    var [referOut, referResult] = await Promise.all([
+    var [referOut, referResult] = await Promise.allSettled([
         getReferOut(db, date),
         getReferIn(db, date)
     ]);
@@ -91,6 +95,7 @@ async function sendRefer(db, date) {
 async function getReferOut(db, date) {
     try {
         const referout = await hismodel_1.default.getReferOut(db, date, hcode, null);
+        console.log('   >> nRefer Out', date, referout.length, ' cases');
         if (!referout || referout.length == 0) {
             return '';
         }
@@ -121,12 +126,17 @@ async function getReferOut(db, date) {
                 drList.push(row.dr || row.provider);
             }
             for (let fld in row) {
-                row[fld.toLowerCase()] = row[fld];
+                const field = fld.toLowerCase();
+                if (field != fld) {
+                    row[fld.toLowerCase()] = row[fld];
+                    delete row[fld];
+                }
             }
+            row.hospcode = row?.hospcode || hcode;
             const hn = row.hn || row.pid;
             const seq = row.seq || row.vn;
             sentContent += (index + 1) + '. refer no.' + row.referid + ', hn ' + hn + ', seq ' + seq + '\r';
-            await Promise.all([
+            await Promise.allSettled([
                 sendReferOut(row, sentResult),
                 getPerson(db, hn, sentResult),
                 getAddress(db, hn, sentResult),
@@ -139,18 +149,18 @@ async function getReferOut(db, date) {
             const procedureIpd = await getProcedureIpd(db, an);
             index += 1;
             if (referout.length <= index) {
-                sentContent += moment().format('HH:mm:ss.SSS') + ' crontab finished...\r\r';
+                sentContent += (0, dayjs_1.default)().format('HH:mm:ss.SSS') + ' crontab finished...\r\r';
                 await writeResult(resultText, sentContent);
-                console.log(moment().format('HH:mm:ss.SSS'), 'finished...');
+                console.log((0, dayjs_1.default)().format('HH:mm:ss.SSS'), 'finished...');
             }
         }
         await getProvider(db, drList, sentResult);
-        console.log(' nrefer sent ', process.env.HOSPCODE, sentResult.message || sentResult);
+        console.log('  nRefer sent ', process.env.HOSPCODE, sentResult.message || sentResult);
         return referout;
     }
     catch (error) {
-        console.log('getReferOut, crontab error:', error.message);
-        sentContent += moment().format('HH:mm:ss.SSS') + 'crontab error ' + error.message + '\r\r';
+        console.error('getReferOut, crontab error:', error.message);
+        sentContent += (0, dayjs_1.default)().format('HH:mm:ss.SSS') + 'crontab error ' + error.message + '\r\r';
         return [];
     }
 }
@@ -171,6 +181,7 @@ async function getReferIn(db, date) {
     };
     try {
         const referResult = await hismodel_1.default.getReferResult(db, date, hcode);
+        console.log('   >> nRefer In', date, referResult.length, ' cases');
         if (!referResult || referResult.length == 0) {
             return '';
         }
@@ -183,13 +194,13 @@ async function getReferIn(db, date) {
         }
         sentContent += `\rsave refer_result ${date} \r`;
         sentContent += `\rsave refer service data ${date} \r`;
-        console.log(moment().format('HH:mm:ss'), process.env.HOSPCODE, 'refer result (refer in)=', referResult.length, 'row');
+        console.log((0, dayjs_1.default)().format('HH:mm:ss'), process.env.HOSPCODE, 'refer result (refer in)=', referResult.length, 'row');
         for (let row of referResult) {
             const hn = row.PID_IN;
             const seq = row.SEQ_IN;
             const referid = row.REFERID_SOURCE;
             sentContent += (index + 1) + '. refer no.' + referid + ', hn ' + hn + ', seq ' + seq + '\r';
-            await Promise.all([
+            await Promise.allSettled([
                 sendReferIn(row, sentResultResult),
                 getPerson(db, hn, sentResultResult),
                 getAddress(db, hn, sentResultResult),
@@ -202,41 +213,41 @@ async function getReferIn(db, date) {
             await getLabResult(db, row, sentResultResult);
             index += 1;
             if (referResult.length <= index) {
-                sentContent += moment().format('HH:mm:ss.SSS') + ' crontab finished...\r\r';
+                sentContent += (0, dayjs_1.default)().format('HH:mm:ss.SSS') + ' crontab finished...\r\r';
                 await writeResult(resultText, sentContent);
-                console.log(moment().format('HH:mm:ss.SSS'), 'finished...');
+                console.log((0, dayjs_1.default)().format('HH:mm:ss.SSS'), 'finished...');
             }
         }
         getProvider(db, drList, sentResultResult);
-        console.log(moment().format('HH:mm:ss.SSS'), 'sent >> refer result (refer in)', sentResultResult);
+        console.log((0, dayjs_1.default)().format('HH:mm:ss.SSS'), 'sent >> refer result (refer in)', sentResultResult);
         await getReferInIPDByDateDisc(db, sentResultResult);
         return referResult;
     }
     catch (error) {
         console.log('getReferIn, crontab error:', error.message);
-        sentContent += moment().format('HH:mm:ss.SSS') + 'crontab error ' + error.message + '\r\r';
+        sentContent += (0, dayjs_1.default)().format('HH:mm:ss.SSS') + 'crontab error ' + error.message + '\r\r';
         return [];
     }
 }
 async function getReferInIPDByDateDisc(db, sentResultResult) {
     try {
         let backward = 2;
-        let today = moment().format('YYYY-MM-DD');
-        let dateEnd = moment().format('YYYY-MM-DD');
-        const hour = moment().get('hour');
-        if ([2, 12, 17].indexOf(hour) > 0 && moment().get('minute') >= (60 - crontabConfig.minute)) {
+        let today = (0, dayjs_1.default)().format('YYYY-MM-DD');
+        let dateEnd = (0, dayjs_1.default)().format('YYYY-MM-DD');
+        const hour = (0, dayjs_1.default)().get('hour');
+        if ([2, 12, 17].indexOf(hour) > 0 && (0, dayjs_1.default)().get('minute') >= (60 - crontabConfig.minute)) {
             if (hour == 12) {
                 backward = 7;
             }
             else {
                 backward = hour == 2 ? 21 : 7;
-                dateEnd = moment().subtract(7, 'days').format('YYYY-MM-DD');
+                dateEnd = (0, dayjs_1.default)().subtract(7, 'days').format('YYYY-MM-DD');
             }
         }
-        let date = moment().subtract(backward, 'days').format('YYYY-MM-DD');
+        let date = (0, dayjs_1.default)().subtract(backward, 'days').format('YYYY-MM-DD');
         do {
             await getReferInIPD(db, date, 0, sentResultResult);
-            date = moment(date).add(1, 'day').format('YYYY-MM-DD');
+            date = (0, dayjs_1.default)(date).add(1, 'day').format('YYYY-MM-DD');
         } while (date <= dateEnd && date <= today);
         console.log(process.env.HOSPCODE, ' refer result (refer in)', sentResultResult);
         return true;
@@ -247,11 +258,11 @@ async function getReferInIPDByDateDisc(db, sentResultResult) {
     }
 }
 async function getReferInIPD(db, dateDisc, resultOnly, sentResultResult) {
-    if (!dateDisc || dateDisc > moment().format('YYYY-MM-DD')) {
+    if (!dateDisc || dateDisc > (0, dayjs_1.default)().format('YYYY-MM-DD')) {
         return null;
     }
     let ipdData = await hismodel_1.default.getAdmission(db, 'datedisc', dateDisc);
-    console.log(moment().format('HH:mm:ss'), process.env.HOSPCODE, `Get refer result from IPD discharge date ${dateDisc} = ${ipdData.length} case`);
+    console.log((0, dayjs_1.default)().format('HH:mm:ss'), process.env.HOSPCODE, `Get refer result from IPD discharge date ${dateDisc} = ${ipdData.length} case`);
     for (let row of ipdData) {
         await sendReferInIPD(db, row, sentResultResult);
     }
@@ -272,7 +283,7 @@ async function sendReferInIPD(db, row, sentResultResult) {
     const procedureIpd = await getProcedureIpd(db, an);
 }
 async function sendReferOut(row, sentResult) {
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     if (row) {
         for (let fld in row) {
             row[fld.toLowerCase()] = row[fld];
@@ -285,6 +296,7 @@ async function sendReferOut(row, sentResult) {
         const dAdmit = row.datetime_admit || row.datetime_admit || null;
         const dRefer = row.datetime_refer || row.REFER_DATE || row.refer_date || dServe || null;
         const destHosp = row.hosp_destination;
+        row.physicalexam += ((row?.lab_text || '') ? '\n' + row.lab_text : '') + (row?.other_text ? '\n' + row.other_text : '');
         const data = {
             HOSPCODE: hcode,
             REFERID: referId,
@@ -292,18 +304,18 @@ async function sendReferOut(row, sentResult) {
             SEQ,
             AN: row.an || '',
             CID: row.cid,
-            DATETIME_SERV: moment(dServe).format('YYYY-MM-DD HH:mm:ss'),
-            DATETIME_ADMIT: moment(dAdmit).format('YYYY-MM-DD HH:mm:ss') || null,
-            DATETIME_REFER: moment(dRefer).format('YYYY-MM-DD HH:mm:ss'),
+            DATETIME_SERV: (0, dayjs_1.default)(dServe).format('YYYY-MM-DD HH:mm:ss'),
+            DATETIME_ADMIT: (0, dayjs_1.default)(dAdmit).format('YYYY-MM-DD HH:mm:ss') || null,
+            DATETIME_REFER: (0, dayjs_1.default)(dRefer).format('YYYY-MM-DD HH:mm:ss'),
             HOSP_DESTINATION: destHosp,
             REFERID_ORIGIN: row.referid_origin || '',
             HOSPCODE_ORIGIN: row.hospcode_origin || '',
             CLINIC_REFER: row.clinic_refer || '',
             CHIEFCOMP: row.chiefcomp || row.cc || '',
             PHYSICALEXAM: row.physicalexam || row.pe || '',
-            PH: row.PH || row.ph || '',
-            PI: row.PI || row.pi || '',
-            FH: row.FH || row.fh || '',
+            PH: row.ph || '',
+            PI: row.pi || '',
+            FH: row.fh || '',
             DIAGFIRST: row.diagfirst || '',
             DIAGLAST: row.diaglast || '',
             PSTATUS: row.ptstatus || '',
@@ -327,7 +339,7 @@ async function sendReferOut(row, sentResult) {
         else {
             sentResult.referout.fail += 1;
             sentResult.referout.vnFail.push(SEQ);
-            console.log('save-refer-history', data.REFERID, saveResult.message);
+            console.error('save-refer-history', data.REFERID, saveResult.message);
         }
         sentContent += '  - refer_history ' + data.REFERID + ' ' + (saveResult.result || saveResult.message) + '\r';
         return saveResult;
@@ -337,7 +349,7 @@ async function sendReferOut(row, sentResult) {
     }
 }
 async function sendReferIn(row, sentResult) {
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     if (row) {
         const data = {
             HOSPCODE: row.HOSPCODE,
@@ -350,8 +362,8 @@ async function sendReferIn(row, sentResult) {
             CID_IN: row.CID_IN + '',
             HOSP_SOURCE: row.HOSP_SOURCE,
             REFER_RESULT: row.REFER_RESULT || 1,
-            DATETIME_REFER: row.DATETIME_REFER ? moment(row.DATETIME_REFER).format('YYYY-MM-DD HH:mm:ss') : null,
-            DATETIME_IN: moment(row.DATETIME_IN).format('YYYY-MM-DD HH:mm:ss'),
+            DATETIME_REFER: row.DATETIME_REFER ? (0, dayjs_1.default)(row.DATETIME_REFER).format('YYYY-MM-DD HH:mm:ss') : null,
+            DATETIME_IN: (0, dayjs_1.default)(row.DATETIME_IN).format('YYYY-MM-DD HH:mm:ss'),
             REASON: row.REASON || null,
             D_UPDATE: row.D_UPDATE || d_update,
             detail: row.detail || null,
@@ -378,52 +390,57 @@ async function sendReferIn(row, sentResult) {
     }
 }
 async function getPerson(db, pid, sentResult) {
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
-    const rows = await hismodel_1.default.getPerson(db, 'hn', pid, hcode);
-    sentContent += '  - person = ' + rows.length + '\r';
-    if (rows && rows.length) {
-        for (const row of rows) {
-            for (let fld in row) {
-                row[fld.toLowerCase()] = row[fld];
+    try {
+        const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
+        let rows = await hismodel_1.default.getPerson(db, 'hn', pid, hcode);
+        sentContent += '  - person = ' + rows.length + '\r';
+        if (rows && rows.length > 0) {
+            for (const row of rows) {
+                for (let fld in row) {
+                    row[fld.toLowerCase()] = row[fld];
+                }
+                const person = {
+                    HOSPCODE: row.hospcode,
+                    CID: row.cid,
+                    PID: row.hn || row.pid,
+                    HID: row.hid || '',
+                    HN: row.hn || row.pid,
+                    PRENAME: row.prename,
+                    NAME: row.name,
+                    LNAME: row.lname,
+                    SEX: row.sex,
+                    BIRTH: row.BIRTH || row.birth,
+                    MSTATUS: row.MSTATUS || row.mstatus,
+                    OCCUPATION_NEW: row.OCCUPATION_NEW || row.occupation_new,
+                    RACE: row.RACE || row.race,
+                    NATION: row.NATION || row.nation,
+                    RELIGION: row.RELIGION || row.religion,
+                    EDUCATION: row.EDUCATION || row.education,
+                    ABOGROUP: row.ABOGROUP || row.abogroup,
+                    TELEPHONE: row.TELEPHONE || row.telephone,
+                    TYPEAREA: row.TYPEAREA || row.typearea,
+                    D_UPDATE: row.D_UPDATE || row.d_update || d_update,
+                };
+                const saveResult = await (0, moph_refer_1.sendingToMoph)('/save-person', person);
+                if (saveResult.statusCode === 200) {
+                    sentResult.person.success += 1;
+                }
+                else {
+                    sentResult.person.fail += 1;
+                    console.log('save-person', person.HN, saveResult.message || saveResult);
+                }
+                sentContent += '    -- PID ' + person.HN + ' ' + (saveResult.result || saveResult.message) + '\r';
             }
-            const person = {
-                HOSPCODE: row.hospcode,
-                CID: row.cid,
-                PID: row.hn || row.pid,
-                HID: row.hid || '',
-                HN: row.hn || row.pid,
-                PRENAME: row.prename,
-                NAME: row.name,
-                LNAME: row.lname,
-                SEX: row.sex,
-                BIRTH: row.BIRTH || row.birth,
-                MSTATUS: row.MSTATUS || row.mstatus,
-                OCCUPATION_NEW: row.OCCUPATION_NEW || row.occupation_new,
-                RACE: row.RACE || row.race,
-                NATION: row.NATION || row.nation,
-                RELIGION: row.RELIGION || row.religion,
-                EDUCATION: row.EDUCATION || row.education,
-                ABOGROUP: row.ABOGROUP || row.abogroup,
-                TELEPHONE: row.TELEPHONE || row.telephone,
-                TYPEAREA: row.TYPEAREA || row.typearea,
-                D_UPDATE: row.D_UPDATE || row.d_update || d_update,
-            };
-            const saveResult = await (0, moph_refer_1.sendingToMoph)('/save-person', person);
-            if (saveResult.statusCode === 200) {
-                sentResult.person.success += 1;
-            }
-            else {
-                sentResult.person.fail += 1;
-                console.log('save-person', person.HN, saveResult.message || saveResult);
-            }
-            sentContent += '    -- PID ' + person.HN + ' ' + (saveResult.result || saveResult.message) + '\r';
         }
+        return rows;
     }
-    return rows;
+    catch (error) {
+        console.log('getPerson error', error.message || error);
+    }
 }
 async function getAddress(db, pid, sentResult) {
     if (pid) {
-        const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+        const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
         const rows = await hismodel_1.default.getAddress(db, 'hn', pid, hcode);
         sentContent += '  - address = ' + (rows ? rows.length : 0) + '\r';
         if (rows && rows.length) {
@@ -465,9 +482,9 @@ async function getAddress(db, pid, sentResult) {
     }
 }
 async function getService(db, visitNo, sentResult) {
-    const rows = await hismodel_1.default.getService(db, 'visitNo', visitNo, hcode);
+    const rows = await hismodel_1.default.getService(db, 'visitNo', visitNo);
     sentContent += '  - service = ' + rows.length + '\r';
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     if (rows && rows.length) {
         for (const row of rows) {
             for (let r in row) {
@@ -571,7 +588,7 @@ async function getDiagnosisOpd(db, visitNo, sentResult) {
     return rows;
 }
 async function getProcedureOpd(db, visitNo, sentResult) {
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     const rows = await hismodel_1.default.getProcedureOpd(db, visitNo, hcode);
     sentContent += '  - procedure_opd = ' + rows.length + '\r';
     let rowSave = [];
@@ -653,7 +670,7 @@ async function getLabResult(db, row, sentResult) {
     const visitNo = row.seq || row.SEQ || row.SEQ_IN || row.vn;
     const referID = row.REFERID || row.referid || row.REFERID_SOURCE;
     let rowsSave = [];
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     const rowsLabResult = await hismodel_1.default.getLabResult(db, 'visitNo', visitNo);
     sentContent += '  - lab result = ' + rowsLabResult.length + '\r';
     if (rowsLabResult && rowsLabResult.length) {
@@ -705,14 +722,10 @@ async function getLabResult(db, row, sentResult) {
     }
     return rowsLabResult;
 }
-async function ipdChecking(req, res) {
+async function ipdChecking() {
     try {
-        const resultToken = await getNReferToken(apiKey, secretKey);
-        if (resultToken && resultToken.statusCode == 200 && resultToken.token) {
-            nReferToken = resultToken.token;
-        }
-        else {
-            console.log('Get nRefer token error', resultToken.message);
+        nReferToken = await (0, authenticate_1.getNReferToken)(ip);
+        if (!nReferToken) {
             return false;
         }
         sentResult = {
@@ -720,9 +733,9 @@ async function ipdChecking(req, res) {
             drugIpd: { success: 0, fail: 0 },
             diagnosisIpd: { success: 0, fail: 0 },
         };
-        let today = moment().format('YYYY-MM-DD');
-        let dateStart = moment().subtract(2, 'months').format('YYYY-MM-DD');
-        let dateEnd = moment().subtract(1, 'days').format('YYYY-MM-DD');
+        let today = (0, dayjs_1.default)().format('YYYY-MM-DD');
+        let dateStart = (0, dayjs_1.default)().subtract(2, 'months').format('YYYY-MM-DD');
+        let dateEnd = (0, dayjs_1.default)().subtract(1, 'days').format('YYYY-MM-DD');
         let date = dateStart;
         do {
             const result = await getNReferIPD({ date });
@@ -737,14 +750,14 @@ async function ipdChecking(req, res) {
                     await getAdmission(db, 'vn', vn);
                 }
             }
-            console.log(`Send IPD backward: ${date} founed: ${rows.length} rows, IPD sent: ${anList.length} rows`);
-            date = moment(date).add(1, 'day').format('YYYY-MM-DD');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), `Send IPD backward: ${date} founed: ${rows.length} rows, IPD sent: ${anList.length} rows`);
+            date = (0, dayjs_1.default)(date).add(1, 'day').format('YYYY-MM-DD');
         } while (date <= dateEnd && date <= today);
         console.log(sentResult);
         return sentResult;
     }
     catch (error) {
-        console.log('ipdChecking', error.message);
+        console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ipdChecking', error.message);
     }
 }
 async function getAdmission(db, type = 'VN', searchValue) {
@@ -760,7 +773,7 @@ async function getAdmission(db, type = 'VN', searchValue) {
         for (const row of rows) {
             const an = row.AN || row.an;
             await sendAdmission(row);
-            const [resultIpd, resultIpdDx] = await Promise.all([
+            const [resultIpd, resultIpdDx] = await Promise.allSettled([
                 drugIPD(db, an),
                 getDiagnosisIpd(db, an),
             ]).finally(() => { });
@@ -826,7 +839,7 @@ async function drugIPD(db, an) {
     }
 }
 async function sendAdmission(row) {
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     for (let r in row) {
         row[r.toLowerCase()] = row[r];
     }
@@ -933,7 +946,7 @@ async function getProcedureIpd(db, an) {
     if (!an) {
         return [];
     }
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     const rows = await hismodel_1.default.getProcedureIpd(db, an, hcode);
     sentContent += '  - procedure_ipd = ' + rows.length + '\r';
     let rowSave = [];
@@ -964,14 +977,14 @@ async function getDrugAllergy(db, hn, sentResult) {
     if (!hn) {
         return [];
     }
-    const d_update = moment().format('YYYY-MM-DD HH:mm:ss');
+    const d_update = (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss');
     try {
         let rowSave = [];
         const rows = await hismodel_1.default.getDrugAllergy(db, hn, hcode);
         sentResult += '  - drugallergy = ' + rows.length + '\r';
         if (rows && rows.length) {
             for (const row of rows) {
-                await rowSave.push({
+                rowSave.push({
                     HOSPCODE: hcode,
                     PID: row.PID || row.pid || row.HN || row.hn,
                     DATERECORD: row.DATERECORD || null,
@@ -1030,7 +1043,7 @@ async function getProvider(db, drList, sentResult) {
                 OFFICETYPE: row.officetype || 0,
                 HOSTOFFICE: row.hostoffice || '',
                 ID: row.id || '',
-                D_UPDATE: row.d_update || moment().format('YYYY-MM-DD HH:mm:ss')
+                D_UPDATE: row.d_update || (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss')
             });
         }
         const saveResult = await (0, moph_refer_1.sendingToMoph)('/save-provider', rowSave);
@@ -1039,11 +1052,15 @@ async function getProvider(db, drList, sentResult) {
     return rowSave;
 }
 async function referSending(path, dataArray) {
-    const fixedUrl = process.env.NREFER_API_URL || 'https://refer.moph.go.th/api/his';
+    const ipAddr = (0, utils_1.getIP)();
+    if (!nReferToken) {
+        nReferToken = await (0, authenticate_1.getNReferToken)(ipAddr?.ip);
+    }
+    const fixedUrl = process.env.NREFER_API_URL || 'https://nrefer.moph.go.th/api/his';
     const bodyData = {
-        ip: crontabConfig['client_ip'] || fastify.ipAddr || '127.0.0.1',
+        ip: crontabConfig['client_ip'] || fastify.ipAddr || ipAddr.toString() || '127.0.0.1',
         hospcode: hcode, data: JSON.stringify(dataArray),
-        processPid: process.pid, dateTime: moment().format('YYYY-MM-DD HH:mm:ss'),
+        processPid: process.pid, dateTime: (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss'),
         sourceApiName: 'HIS-connect', apiVersion: crontabConfig.version, subVersion: crontabConfig.subVersion,
         hisProvider: process.env.HIS_PROVIDER
     };
@@ -1051,37 +1068,14 @@ async function referSending(path, dataArray) {
     const headers = {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + nReferToken,
-        'Source-Agent': 'HISConnect-' + (crontabConfig.version || 'x') + '-' + (crontabConfig.subVersion || 'x') + '-' + (process.env.HOSPCODE || 'hosp') + '-' + moment().format('x') + '-' + Math.random().toString(36).substring(2, 10),
+        'Source-Agent': 'HISConnect-' + (crontabConfig.version || 'x') + '-' + (crontabConfig.subVersion || 'x') + '-' + (process.env.HOSPCODE || 'hosp') + '-' + (0, dayjs_1.default)().format('x') + '-' + Math.random().toString(36).substring(2, 10),
     };
     try {
         const { status, data } = await axios_1.default.post(url, bodyData, { headers });
         return data;
     }
     catch (error) {
-        console.log('referSending error ', error.message);
-        return error;
-    }
-}
-async function getNReferToken(apiKey, secretKey) {
-    const fixedUrl = process.env.NREFER_API_URL || 'https://refer.moph.go.th/api/his';
-    const url = fixedUrl + '/login/api-key';
-    const bodyData = {
-        ip: crontabConfig['client_ip'] || fastify.ipAddr || '127.0.0.1',
-        apiKey, secretKey, hospcode: hcode,
-        processPid: process.pid, dateTime: moment().format('YYYY-MM-DD HH:mm:ss'),
-        sourceApiName: 'HIS-connect', apiVersion: crontabConfig.version, subVersion: crontabConfig.subVersion,
-        hisProvider: process.env.HIS_PROVIDER
-    };
-    const headers = {
-        'Content-Type': 'application/json',
-        'Source-Agent': 'HISConnect-' + crontabConfig.version + '-' + crontabConfig.subVersion + '-' + (process.env.HOSPCODE || 'hosp') + '-' + moment().format('x') + '-' + Math.random().toString(36).substring(2, 10),
-    };
-    try {
-        const { status, data } = await axios_1.default.post(url, bodyData, { headers });
-        return data;
-    }
-    catch (error) {
-        console.log('getNReferToken', error.status || '', error.message);
+        console.error('referSending error', error.message, 'on ', url, nReferToken);
         return error;
     }
 }
@@ -1090,7 +1084,7 @@ async function getNReferIPD(bodyData = {}) {
     const body = {
         ip: crontabConfig['client_ip'] || fastify.ipAddr || '127.0.0.1',
         ...bodyData,
-        processPid: process.pid, dateTime: moment().format('YYYY-MM-DD HH:mm:ss'),
+        processPid: process.pid, dateTime: (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss'),
         sourceApiName: 'HIS-connect', apiVersion: crontabConfig.version, subVersion: crontabConfig.subVersion,
         hisProvider: process.env.HIS_PROVIDER
     };
@@ -1098,27 +1092,27 @@ async function getNReferIPD(bodyData = {}) {
     const headers = {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + nReferToken,
-        'Source-Agent': 'HISConnect-' + (crontabConfig.version || 'x') + '-' + (crontabConfig.subVersion || 'x') + '-' + (process.env.HOSPCODE || 'hosp') + '-' + moment().format('x') + '-' + Math.random().toString(36).substring(2, 10),
+        'Source-Agent': 'HISConnect-' + (crontabConfig.version || 'x') + '-' + (crontabConfig.subVersion || 'x') + '-' + (process.env.HOSPCODE || 'hosp') + '-' + (0, dayjs_1.default)().format('x') + '-' + Math.random().toString(36).substring(2, 10),
     };
     try {
         const { status, data } = await axios_1.default.post(url, body, { headers });
         return data;
     }
     catch (error) {
-        console.log('referSending error ', error.message);
+        console.error('getNReferIPD error', error.message);
         return error;
     }
 }
 async function writeResult(file, content) {
     fs.writeFile(file, content, async function (err) {
         if (err) {
-            console.log(err.message);
+            console.error(err.message);
         }
         else {
             let fileDesc;
             await fs.stat(resultText, (err, stat) => {
                 if (err) {
-                    console.log(err.message);
+                    console.error(err.message);
                 }
                 else {
                     fileDesc = stat;

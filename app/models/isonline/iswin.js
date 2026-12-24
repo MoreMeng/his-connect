@@ -1,7 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.IswinModel = void 0;
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
 const dbName = process.env.DB_NAME;
 const defaultHCode = process.env.HOSPCODE;
 class IswinModel {
@@ -15,58 +18,26 @@ class IswinModel {
             .select('table_name')
             .where('TABLE_SCHEMA', '=', dbName);
     }
-    selectSqlK(knex, tableName, selectText, whereText, groupBy, orderBy, limit = '2000') {
-        let Sql = knex(tableName).select(selectText)
-            .where(whereText)
-            .groupBy(groupBy)
-            .orderBy(orderBy)
-            .limit(+limit)
-            .toString();
-        return knex.raw(Sql);
-    }
     getOffices(knex, HospCode, groupCode) {
-        let Sql = "select *, `hospname` as name, `off_id` as subcode " +
-            " from lib_hosp " +
-            " where `type` = '" + groupCode + "' and hospcode='" + HospCode + "' " +
-            " order by `off_id` ";
-        return knex.raw(Sql);
+        return knex('lib_hosp')
+            .where('type', groupCode)
+            .andWhere('hospcode', HospCode)
+            .orderBy('off_id');
     }
     getLibs(knex, HospCode, groupCode) {
-        let Sql = "select *, `describe` as name, substr(`code`,3) as subcode " +
-            " from lib_code " +
-            " where substr(`code`,1,2) = '" + groupCode + "' and hospcode='" + HospCode + "' " +
-            " order by `code` ";
-        return knex.raw(Sql);
+        return knex('lib_code')
+            .where('hospcode', HospCode)
+            .andWhereRaw('substr(`code`,1,2) = ?', [groupCode])
+            .orderBy('code');
     }
     getLib(knex, HospCode, tableName, columnsName, textSearch) {
-        let Sql = "select * " +
-            " from `" + tableName + "`";
-        " where `" + columnsName + "` = '" + textSearch + "' and `hospcode`='" + HospCode + "' " +
-            " order by `" + columnsName + "`";
-        return knex.raw(Sql);
-    }
-    selectSql(knex, tableName, selectText, whereText, groupBy, orderBy, limit) {
-        let sql = 'select ' + selectText + ' from ' + tableName;
-        if (whereText != '') {
-            sql = sql + ' where ' + whereText;
-        }
-        if (groupBy != '') {
-            sql = sql + ' group by ' + groupBy;
-        }
-        if (orderBy != '') {
-            sql = sql + ' order by ' + orderBy;
-        }
-        if (limit === '') {
-            sql = sql + ' limit 0,1000';
-        }
-        else {
-            sql = sql + ' limit ' + limit;
-        }
-        return knex.raw(sql);
+        return knex(tableName)
+            .where(columnsName, textSearch)
+            .andWhere('hospcode', HospCode)
+            .orderBy(columnsName);
     }
     list(knex, limit = 50, offset = 0) {
-        let sql = 'select * from `is` limit ' + offset + ',' + limit;
-        return knex.raw(sql);
+        return knex('is').limit(limit).offset(offset);
     }
     getByDatet(knex, typeSearch, dateStart, dateEnd, HospCode) {
         if (dateStart.length < 13) {
@@ -90,41 +61,46 @@ class IswinModel {
             .limit(2500);
     }
     getByRef(knex, refSeach, HospCode) {
-        let sql = 'select * from `is` where ref=' + refSeach
-            + ' and hosp="' + HospCode + '" ';
-        return knex.raw(sql);
+        return knex('is').where({ ref: refSeach, hosp: HospCode });
     }
     reportByDate(knex, typeDate, date1, date2, HospCode) {
-        let sql = 'select substr(' + typeDate + ',1,10) as reportdate ,count(1) as cases, sum(if(sex=1,1,0)) as male,sum(if(sex=2,1,0)) as female,sum(if(sex<1 or sex>2,1,0)) as sex_error'
-            + ',sum(if(ps>=0.75,1,0)) as psm75 '
-            + ',sum(if(ps>0 and ps<0.75,1,0)) as ps75, sum(if(ps="" or isnull(ps) , 1,0)) as ps_error '
-            + ',sum(if(staer=1,1,0)) as dba, sum(if(staer=6,1,0)) as dead '
-            + ',sum(if(staer=3,1,0)) as refer, sum(if(staer in (1,3,6),0,1)) as staer '
-            + ' from `is` '
-            + ' where ' + typeDate
-            + ' between "' + date1 + ' 00:00:00" and "'
-            + date2 + ' 23:59:59" and hosp="'
-            + HospCode + '" '
-            + ' group by reportdate order by ' + typeDate;
-        return knex.raw(sql);
+        return knex('is')
+            .whereBetween(typeDate, [date1 + ' 00:00:00', date2 + ' 23:59:59'])
+            .andWhere('hosp', HospCode)
+            .groupByRaw('substr(' + typeDate + ',1,10)')
+            .orderBy(typeDate);
     }
     getByDatex(knex, typeSearch, dateSearch, HospCode) {
-        let sql = 'select * from `is` where ' + typeSearch + ' between "' + dateSearch + ' 00:00:00" and "' + dateSearch + ' 23:59:59" order by ' + typeSearch + ' DESC limit 0,500';
-        return knex.raw(sql);
+        return knex('is')
+            .whereBetween(typeSearch, [dateSearch + ' 00:00:00', dateSearch + ' 23:59:59'])
+            .andWhere('hosp', HospCode)
+            .orderBy(typeSearch, 'DESC')
+            .limit(500);
     }
     getByID(knex, idSeach, HospCode) {
-        let sql = 'select * from `is` where id="' + idSeach + '" and hosp="' + HospCode + '" limit 0,1';
-        return knex.raw(sql);
+        return knex('is')
+            .where('id', idSeach)
+            .andWhere('hosp', HospCode)
+            .limit(1);
     }
     getByName(knex, typeSearch, valSearch, HospCode) {
-        let sql;
         if (typeSearch == "name") {
-            sql = 'select * from `is` where hosp="' + HospCode + '" and (name like "' + valSearch + '%" or fname like "%' + valSearch + '%") order by name,fname,adate DESC,hdate DESC limit 0,50';
+            return knex('is')
+                .where('hosp', HospCode)
+                .andWhere(function () {
+                this.where('name', 'like', valSearch + '%')
+                    .orWhere('fname', 'like', '%' + valSearch + '%');
+            })
+                .orderBy([{ column: 'name', order: 'asc' }, { column: 'fname', order: 'asc' }, { column: 'adate', order: 'desc' }, { column: 'hdate', order: 'desc' }])
+                .limit(50);
         }
         else {
-            sql = 'select * from `is` where hosp="' + HospCode + '" and ' + typeSearch + ' like "' + valSearch + '%" order by ' + typeSearch + ',adate DESC,hdate DESC limit 0,50';
+            return knex('is')
+                .where('hosp', HospCode)
+                .andWhere(typeSearch, 'like', valSearch + '%')
+                .orderBy([{ column: typeSearch, order: 'asc' }, { column: 'adate', order: 'desc' }, { column: 'hdate', order: 'desc' }])
+                .limit(50);
         }
-        return knex.raw(sql);
     }
     reportAgeGroup1(knex, date1, date2, HospCode) {
         let Sql = "SELECT CASE " +
@@ -154,9 +130,9 @@ class IswinModel {
             " ,sum(if(staer=6 and sex = 1,1,0)) as male_dead " +
             " ,sum(if(staer=6 and sex = 2,1,0)) as female_dead " +
             " FROM `is` " +
-            " WHERE adate BETWEEN '" + date1 + "' AND '" + date2 + "' AND hosp='" + HospCode + "' " +
+            " WHERE adate BETWEEN ? AND ? AND hosp=? " +
             " GROUP BY agegroup;";
-        return knex.raw(Sql);
+        return knex.raw(Sql, [date1, date2, HospCode]);
     }
     saveIs(knex, ref, arrData) {
         delete arrData['lastupdate'];
@@ -215,7 +191,7 @@ class IswinModel {
             .update(datas);
     }
     detail(knex, isId) {
-        return knex('id')
+        return knex('is')
             .where('id', isId);
     }
     async remove(db, ref) {
@@ -228,7 +204,7 @@ class IswinModel {
             await db('is_deleted').insert({
                 is_id: isData[0].id,
                 hcode: isData[0].hosp,
-                date: moment().locale('th').format('YYYY-MM-DD HH:mm:ss')
+                date: (0, dayjs_1.default)().locale('th').format('YYYY-MM-DD HH:mm:ss')
             });
         }
         return db('is')

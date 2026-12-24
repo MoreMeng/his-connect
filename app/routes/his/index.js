@@ -1,14 +1,49 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 const http_status_codes_1 = require("http-status-codes");
-const moment = require("moment");
-const hismodel_1 = require("./hismodel");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
+const hismodel_1 = __importStar(require("./hismodel"));
 const hisProvider = process.env.HIS_PROVIDER.toLowerCase();
 const jwt_1 = require("./../../plugins/jwt");
 var jwt = new jwt_1.Jwt();
-const hisProviderList = ['ihospital', 'hosxpv3', 'hosxpv4', 'hosxppcu', 'infod', 'homc', 'ssb',
-    'hospitalos', 'jhcis', 'kpstat', 'md', 'mkhospital', 'thiades',
-    'himpro', 'nemo', 'mypcu', 'emrsoft', 'haos', 'other'];
+var crypto = require('crypto');
+const hisProviderList = hismodel_1.HisProvider;
 const router = (fastify, {}, next) => {
     fastify.get('/', async (req, reply) => {
         const decode = await decodeToken(req);
@@ -61,6 +96,25 @@ const router = (fastify, {}, next) => {
                 message: error.message
             });
         }
+    });
+    fastify.post('/check-requestkey', async (req, reply) => {
+        let requestKey = req.body.requestKey || '??';
+        const isEncode = req.body.md5;
+        if (isEncode == 0) {
+            requestKey = crypto.createHash('md5').update(requestKey).digest('hex');
+        }
+        const defaultKey = crypto.createHash('md5').update(process.env.REQUEST_KEY).digest('hex');
+        if (requestKey !== defaultKey) {
+            console.log('invalid key', requestKey);
+            return reply.status(http_status_codes_1.StatusCodes.UNAUTHORIZED).send({
+                statusCode: http_status_codes_1.StatusCodes.UNAUTHORIZED,
+                message: (0, http_status_codes_1.getReasonPhrase)(http_status_codes_1.StatusCodes.UNAUTHORIZED) + ' or invalid key'
+            });
+        }
+        reply.status(http_status_codes_1.StatusCodes.OK).send({
+            statusCode: http_status_codes_1.StatusCodes.OK,
+            skey: requestKey
+        });
     });
     fastify.post('/visit-detail', { preHandler: [fastify.authenticate] }, async (req, reply) => {
         const body = req.body || {};
@@ -120,7 +174,7 @@ const router = (fastify, {}, next) => {
         }
     });
     fastify.post('/referout', { preHandler: [fastify.authenticate] }, async (req, reply) => {
-        const now = moment().locale('th').format('YYYY-MM-DD');
+        const now = (0, dayjs_1.default)().locale('th').format('YYYY-MM-DD');
         const body = req.body || {};
         const date = body.date || now;
         const hospcode = body.hospcode || process.env.HOSPCODE;
@@ -134,7 +188,7 @@ const router = (fastify, {}, next) => {
         }
     });
     fastify.post('/referout-compress', { preHandler: [fastify.authenticate], compress: false }, async (req, reply) => {
-        const now = moment().locale('th').format('YYYY-MM-DD');
+        const now = (0, dayjs_1.default)().locale('th').format('YYYY-MM-DD');
         const body = req.body || {};
         const date = body.date || now;
         const hospcode = body.hospcode || process.env.HOSPCODE;
@@ -157,14 +211,19 @@ const router = (fastify, {}, next) => {
         const cid = body.cid;
         const hospcode = body.hospcode || process.env.HOSPCODE;
         try {
-            const now = moment().locale('th').format('YYYY-MM-DD HH:mm:ss');
             let typeSearch = 'hn';
             let textSearch = hn;
             if (cid) {
                 typeSearch = 'cid';
                 textSearch = cid;
             }
-            const result = await hismodel_1.default.getPerson(global.dbHIS, typeSearch, textSearch, hospcode);
+            let result = await hismodel_1.default.getPerson(global.dbHIS, typeSearch, textSearch, hospcode);
+            if (result && result.length > 0) {
+                result = result.map((item) => {
+                    item.fname = item.fname || item.name || item.FNAME || item.NAME || '';
+                    return item;
+                });
+            }
             reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, rows: result });
         }
         catch (error) {
@@ -232,7 +291,7 @@ const router = (fastify, {}, next) => {
                 typeSearch = 'visitNo';
                 textSearch = visitNo;
             }
-            const result = await hismodel_1.default.getService(global.dbHIS, typeSearch, textSearch, hospcode);
+            const result = await hismodel_1.default.getService(global.dbHIS, typeSearch, textSearch);
             reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, rows: result });
         }
         catch (error) {
@@ -478,7 +537,7 @@ const router = (fastify, {}, next) => {
         const visitNo = req.body.visitNo;
         const hospcode = req.body.hospcode || process.env.HOSPCODE;
         try {
-            const rows = await hismodel_1.default.getAppointment(global.dbHIS, visitNo, hospcode);
+            const rows = await hismodel_1.default.getAppointment(global.dbHIS, 'vn', visitNo, hospcode);
             reply.status(http_status_codes_1.StatusCodes.OK).send({ statusCode: http_status_codes_1.StatusCodes.OK, rows });
         }
         catch (error) {

@@ -1,6 +1,5 @@
-// ห้ามแก้ไข file นี้ //
+/*
 import { HisModel } from './../../models/isonline/his.model';
-import { HisEzhospModel } from './../../models/isonline/his_ezhosp.model';
 import { HisHosxpv3Model } from './../../models/isonline/his_hosxpv3.model';
 import { HisHosxpv4Model } from './../../models/isonline/his_hosxpv4.model';
 import { HisSsbModel } from './../../models/isonline/his_ssb.model';
@@ -16,7 +15,7 @@ import { HisPmkModel } from './../../models/isonline/his_pmk.model';
 import { HisJhosModel } from './../../models/isonline/his_jhos.model';
 import { HisMedical2020Model } from '../../models/isonline/his_medical2020.model';
 import { HisEmrSoftModel } from '../../models/isonline/his_emrsoft.model';
-import { HisKpstatModel } from '../../models/his/his_kpstat';
+import { HisKpstatModel } from '../../models/isonline/his_kpstat.model';
 import { HisMkhospitalModel } from '../../models/isonline/his_mkhospital.model';
 import { HisHaosModel } from '../../models/isonline/his_haos.model';
 
@@ -26,7 +25,7 @@ let hisModel: any;
 switch (hisProvider) {
   case 'ezhosp':
   case 'ihospital':
-    hisModel = new HisEzhospModel();
+    hisModel = new HisModel(); // HisEzhospModel not copied from isonline
     break;
   case 'hosxpv3':
     hisModel = new HisHosxpv3Model();
@@ -88,3 +87,4 @@ switch (hisProvider) {
 }
 
 export default hisModel;
+*/

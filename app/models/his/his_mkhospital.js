@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HisMkhospitalModel = void 0;
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
 const maxLimit = 250;
 const hcode = process.env.HOSPCODE;
 class HisMkhospitalModel {
@@ -126,6 +130,10 @@ WHERE  date(r1.date)="${date}"`;
         columnName = columnName === 'an' ? 'a1.an' : columnName;
         columnName = columnName === 'hn' ? 'a1.hn' : columnName;
         columnName = columnName === 'visitNo' ? 'a1.vn' : columnName;
+        const allowedColumns = ['a1.an', 'a1.hn', 'a1.vn'];
+        if (allowedColumns.indexOf(columnName) < 0) {
+            throw new Error('Invalid columnName');
+        }
         const sql = `SELECT  '10707'   as hospcode,a1.hn as pid,a1.vn as seq,a1.an,date_format(concat(a1.date_admit, ' ', a1.time_admit),'%Y-%m-%d %H:%i:%s') as datetime_admit,r2.code43 as wardadmit,
         r1.code_new as instype,v1.typein,v1.referinhosp,v1.typein as causein,a1.weight as admitweight,a1.high as admithight,date_format(concat(a1.date_dsc, ' ', a1.time_dsc),'%Y-%m-%d %H:%i:%s') as datetime_disch,r2.code43 as warddisch ,a1.dsc_status as dischstatus ,a1.dsc_type as dischtype,r3.referouthosp as referouthosp ,r3.causeout as causeout,a1.cost,a1.price,
         a1.payprice,a1.price as actualpay,a1.dr_admit as provider,DATE_FORMAT(CURRENT_TIMESTAMP,"%Y%m%d%H%i%s") as d_update,a2.drg,a2.rw,
@@ -135,8 +143,8 @@ WHERE  date(r1.date)="${date}"`;
         left join ref_payment r1 on v1.pttype=r1.code
         left join ref_ward r2 on a1.ward=r2.code
         left join referout r3 on a1.an=r3.an
-        where  ${columnName}=${searchNo}`;
-        const result = await db.raw(sql);
+        where  ?? = ?`;
+        const result = await db.raw(sql, [columnName, searchNo]);
         return result[0];
     }
     getDiagnosisIpd(db, columnName, searchNo, hospCode = hcode) {
@@ -239,6 +247,40 @@ WHERE  date(r1.date)="${date}"`;
             .select('*')
             .where(columnName, "=", searchNo)
             .limit(maxLimit);
+    }
+    getWard(db, wardCode = '', wardName = '') {
+        return [];
+    }
+    countBedNo(db) {
+        return { total_bed: 0 };
+    }
+    async getBedNo(db, bedno = null, start = -1, limit = 1000) {
+        return [];
+    }
+    concurrentIPDByWard(db, date) {
+        const dateAdmitLimit = (0, dayjs_1.default)(date).subtract(1, 'year').format('YYYY-MM-DD');
+        const dateStart = (0, dayjs_1.default)(date).locale('th').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        const dateEnd = (0, dayjs_1.default)(date).locale('th').endOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        let sql = 'select ward as wardcode, count(an) as cases, ' +
+            'SUM(CASE WHEN ip.dateTimeAdmit BETWEEN ? AND ? THEN 1 ELSE 0 END) AS new_cases, ' +
+            'SUM(CASE WHEN ip.dateTimeDisc BETWEEN ? AND ? THEN 1 ELSE 0 END) AS discharge, ' +
+            'SUM(CASE WHEN ip.dateTimeDisc BETWEEN ? AND ? AND LEFT(ip.stat_dsc,1) IN ("8","9") THEN 1 ELSE 0 END) AS death,' +
+            '...' +
+            'FROM admission as ip ' +
+            `WHERE dateTimeAdmit >= ? ` +
+            `AND dateTimeAdmit <= ? AND (dateTimeDisc IS NULL OR dateTimeDisc > ?) ` +
+            `GROUP BY ward`;
+        const result = db.raw(sql, [dateStart, dateEnd, dateStart, dateEnd, dateStart, dateEnd, dateAdmitLimit, dateEnd, dateStart]);
+        return result[0];
+    }
+    concurrentIPDByClinic(db, date) {
+        return [];
+    }
+    sumOpdVisitByClinic(db, date) {
+        return [];
+    }
+    getVisitForMophAlert(db, date, isRowCount = false, start = -1, limit = 1000) {
+        return [];
     }
 }
 exports.HisMkhospitalModel = HisMkhospitalModel;

@@ -1,6 +1,39 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
-const HttpStatus = require("http-status-codes");
+const HttpStatus = __importStar(require("http-status-codes"));
 const iswin_1 = require("../../models/isonline/iswin");
 const isModel = new iswin_1.IswinModel();
 const router = (fastify, {}, next) => {
@@ -44,7 +77,8 @@ const router = (fastify, {}, next) => {
             return false;
         }
         try {
-            const result = await isModel.getByRef(global.dbISOnline, refSeach, hospCode);
+            const hospcode = req.user.level === '9' ? hospCode : req.user.hcode;
+            const result = await isModel.getByRef(global.dbISOnline, refSeach, hospcode);
             global.dbISOnline.destroy;
             res.send({
                 statusCode: HttpStatus.OK,
@@ -268,50 +302,6 @@ const router = (fastify, {}, next) => {
             reply.send({
                 statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
                 ok: false, error: error, message: error.message
-            });
-        }
-    });
-    fastify.post('/selectData', { preHandler: [fastify.authenticate] }, async (req, res) => {
-        let tableName = req.body.tableName;
-        let selectText = req.body.selectText;
-        let whereText = req.body.whereText;
-        let groupBy = req.body.groupBy;
-        let orderText = req.body.orderText;
-        let limit = req.body.limit || '';
-        let tokenKey = req.body.tokenKey;
-        if (tokenKey === '') {
-            res.send({ ok: false, error: 'token error' });
-            return false;
-        }
-        try {
-            const results = await isModel.selectSql(global.dbISOnline, tableName, selectText, whereText, groupBy, orderText, limit);
-            global.dbISOnline.destroy;
-            if (results) {
-                console.log("get: " + tableName + ' = ' + results[0].length + ' record<s> founded.');
-                res.send({
-                    statusCode: HttpStatus.OK,
-                    status: HttpStatus.OK,
-                    ok: true,
-                    version: global.appDetail.version,
-                    subVersion: global.appDetail.subVersion,
-                    rows: results[0]
-                });
-            }
-            else {
-                res.send({
-                    statusCode: HttpStatus.NO_CONTENT,
-                    status: HttpStatus.NO_CONTENT,
-                    ok: false,
-                    rows: []
-                });
-            }
-        }
-        catch (error) {
-            res.send({
-                statusCode: HttpStatus.BAD_REQUEST,
-                status: 400,
-                ok: false,
-                message: error.message
             });
         }
     });

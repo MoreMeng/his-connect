@@ -1,109 +1,92 @@
 // ห้ามแก้ไข file นี้ //
-import { HisIHospitalModel } from '../../models/his/his_ihospital';
-import { HisThiadesModel } from '../../models/his/his_thiades';
-import { HisHosxpv3Model } from '../../models/his/his_hosxpv3';
-import { HisHosxpv4Model } from '../../models/his/his_hosxpv4';
-import { HisHosxpPcuModel } from '../../models/his/his_hosxppcu';
-import { HisJhcisModel } from '../../models/his/his_jhcis';
-import { HisMdModel } from '../../models/his/his_md';
-import { HisKpstatModel } from '../../models/his/his_kpstat';
-import { HisMkhospitalModel } from '../../models/his/his_mkhospital';
-import { HisNemoModel } from '../../models/his/his_nemo';
-import { HisPmkModel } from '../../models/his/his_pmk';
-import { HisMyPcuModel } from '../../models/his/his_mypcu';
-import { HisEmrSoftModel } from '../../models/his/his_emrsoft';
-import { HisHaosModel } from '../../models/his/his_haos';
-import { HisSsbSriHModel } from '../../models/his/his_ssb_srih';
-import { HisHomCHModel } from '../../models/his/his_homc';
-import { HisHospitalOsModel } from '../../models/his/his_hospitalos';
-import { HisMitnetModel } from '../../models/his/his_mitnet';
-import { HisModel } from '../../models/his/his';
-import { HisHiModel } from '../../models/his/his_hi';
-import { HisHimproModel } from '../../models/his/his_himpro';
-import { HisEPisModel } from '../../models/his/his_epis';
-import { HisMBaseModel } from '../../models/his/his_mbase';
-import { HisVpmHModel } from '../../models/his/his_vpm';
-
-console.log('HIS Provider:', process.env.HIS_PROVIDER);
 const hisProvider = (process.env.HIS_PROVIDER || 'unknown-his').toLowerCase();
+const modelPath = '../../models/his';
 
 let hisModel: any;
 switch (hisProvider) {
   case 'ihospital':
   case 'ezhosp':
-    hisModel = new HisIHospitalModel();
+    hisModel = new (require(modelPath + '/his_ihospital').HisIHospitalModel)();
     break;
   case 'thiades':
-    hisModel = new HisThiadesModel();
+    hisModel = new (require(modelPath + '/his_thiades').HisThiadesModel)();
     break;
   case 'hosxpv3':
-    hisModel = new HisHosxpv3Model();
+    hisModel = new (require(modelPath + '/his_hosxpv3').HisHosxpv3Model)();
     break;
   case 'hosxpv4':
-    hisModel = new HisHosxpv4Model();
+    hisModel = new (require(modelPath + '/his_hosxpv4').HisHosxpv4Model)();
     break;
   case 'hosxppcu':
-    hisModel = new HisHosxpPcuModel();
+    hisModel = new (require(modelPath + '/his_hosxppcu').HisHosxpPcuModel)();
     break;
   case 'mkhospital':
-    hisModel = new HisMkhospitalModel();
+    hisModel = new (require(modelPath + '/his_mkhospital').HisMkhospitalModel)();
     break;
   case 'nemo':
   case 'nemo_refer':
-    hisModel = new HisNemoModel();
+    hisModel = new (require(modelPath + '/his_nemo').HisNemoModel)();
     break;
   case 'ssb':
-    hisModel = new HisSsbSriHModel(); // SSB รพ.สระบุรี
+    hisModel = new (require(modelPath + '/his_ssb_srih').HisSsbSriHModel)();
     break;
   case 'infod':
   case 'homc':
-    hisModel = new HisHomCHModel();
+    hisModel = new (require(modelPath + '/his_homc').HisHomCHModel)();
     break;
   case 'hi':
-    hisModel = new HisHiModel();
+    hisModel = new (require(modelPath + '/his_hi').HisHiModel)();
     break;
   case 'himpro':
-    hisModel = new HisHimproModel();
+    hisModel = new (require(modelPath + '/his_himpro').HisHimproModel)();
     break;
   case 'jhcis':
-    hisModel = new HisJhcisModel();
+    hisModel = new (require(modelPath + '/his_jhcis').HisJhcisModel)();
     break;
   case 'mypcu':
-    hisModel = new HisMyPcuModel();
+    hisModel = new (require(modelPath + '/his_mypcu').HisMyPcuModel)();
     break;
   case 'hospitalos':
-    hisModel = new HisHospitalOsModel();
+    hisModel = new (require(modelPath + '/his_hospitalos').HisHospitalOsModel)();
+    break;
+  case 'hospitalosv4':
+    hisModel = new (require(modelPath + '/his_hospitalos.v4').HisHospitalOsV4Model)();
     break;
   case 'vpm':
-    hisModel = new HisVpmHModel();
+    hisModel = new (require(modelPath + '/his_vpm').HisVpmHModel)();
     break;
   case 'pmk':
-    hisModel = new HisPmkModel();
+    hisModel = new (require(modelPath + '/his_pmk').HisPmkModel)();
     break;
   case 'md':
-    hisModel = new HisMdModel();
+    hisModel = new (require(modelPath + '/his_md').HisMdModel)();
     break;
   case 'emrsoft':
-    hisModel = new HisEmrSoftModel();
+    hisModel = new (require(modelPath + '/his_emrsoft').HisEmrSoftModel)();
     break;
   case 'haos':
-    hisModel = new HisHaosModel();
-    break;
-  case 'spdc':
-  case 'kpstat':
-    hisModel = new HisKpstatModel();
+    hisModel = new (require(modelPath + '/his_haos').HisHaosModel)();
     break;
   case 'mitnet':
-    hisModel = new HisMitnetModel();
+    hisModel = new (require(modelPath + '/his_mitnet').HisMitnetModel)();
     break;
   case 'epis':
-    hisModel = new HisEPisModel();
+  case 'ephis':
+    hisModel = new (require(modelPath + '/his_epis').HisEPisModel)();
     break;
   case 'mbase':
-    hisModel = new HisMBaseModel();
+    hisModel = new (require(modelPath + '/his_mbase').HisMBaseModel)();
+    break;
+  case 'medical2020':
+    hisModel = new (require(modelPath + '/his_medical2020').HisMedical2020Model)();
     break;
   default:
-    hisModel = new HisModel();
+    hisModel = new (require(modelPath + '/his').HisModel)();
 }
+
+export const HisConnect = hisModel;
+export const HisProvider = ['ihospital', 'hosxpv3', 'hosxpv4', 'hosxppcu', 'infod', 'homc', 'ssb'
+  , 'hospitalos', 'jhcis', 'kpstat', 'md', 'mkhospital', 'thiades'
+  , 'himpro', 'nemo', 'mypcu', 'emrsoft', 'haos', 'other'];
 
 export default hisModel;

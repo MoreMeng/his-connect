@@ -1,7 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HisHosxpPcuModel = void 0;
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../../utils/dayjs"));
 const maxLimit = 250;
 const hcode = process.env.HOSPCODE;
 class HisHosxpPcuModel {
@@ -585,6 +588,10 @@ class HisHosxpPcuModel {
         columnName = columnName === 'an' ? 'i.an' : columnName;
         columnName = columnName === 'hn' ? 'i.hn' : columnName;
         columnName = columnName === 'visitNo' ? 'q.vn' : columnName;
+        const allowedColumns = ['i.an', 'i.hn', 'q.vn'];
+        if (allowedColumns.indexOf(columnName) < 0) {
+            throw new Error('Invalid columnName');
+        }
         const sql = `
             SELECT
                 (select hospitalcode from opdconfig) as HOSPCODE,
@@ -743,11 +750,11 @@ class HisHosxpPcuModel {
                 LEFT JOIN dchstts ds ON i.dchstts = ds.dchstts
                 LEFT JOIN opitemrece c ON c.an = i.an           
             WHERE                 
-                ${columnName}='${searchNo}'
+                ?? = ?
             GROUP BY
                 i.an
             `;
-        const result = await db.raw(sql);
+        const result = await db.raw(sql, [columnName, searchNo]);
         return result[0];
     }
     async getDiagnosisIpd(db, columnName, searchNo, hospCode = hcode) {
@@ -1178,7 +1185,7 @@ class HisHosxpPcuModel {
         return result[0];
     }
     getReferResult(db, visitDate, hospCode = hcode) {
-        visitDate = moment(visitDate).format('YYYY-MM-DD');
+        visitDate = (0, dayjs_1.default)(visitDate).format('YYYY-MM-DD');
         return db('referin')
             .leftJoin('patient', 'referin.hn', 'patient.hn')
             .leftJoin('ovst', 'referin.vn', 'ovst.vn')
@@ -1191,7 +1198,7 @@ class HisHosxpPcuModel {
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as DATETIME_IN, '1' as REFER_RESULT`))
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as D_UPDATE`))
             .where(db.raw(`(referin.refer_date='${visitDate}' or referin.date_in='${visitDate}')`))
-            .where(db.raw('length(referin.refer_hospcode)=5'))
+            .where(db.raw('length(referin.refer_hospcode) IN (5,9)'))
             .whereNotNull('referin.vn')
             .whereNotNull('patient.hn')
             .limit(maxLimit);
@@ -1235,6 +1242,9 @@ class HisHosxpPcuModel {
             .select('*')
             .where(columnName, "=", searchNo)
             .limit(maxLimit);
+    }
+    async opdVisitTime(db, visitNo) {
+        return [];
     }
 }
 exports.HisHosxpPcuModel = HisHosxpPcuModel;

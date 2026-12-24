@@ -1,6 +1,5 @@
 import { Knex } from 'knex';
-import * as moment from 'moment';
-
+import dayjs from '../../utils/dayjs';
 const maxLimit = 250;
 const hcode = process.env.HOSPCODE;
 
@@ -699,6 +698,11 @@ export class HisHosxpPcuModel {
         columnName = columnName === 'an' ? 'i.an' : columnName;
         columnName = columnName === 'hn' ? 'i.hn' : columnName;
         columnName = columnName === 'visitNo' ? 'q.vn' : columnName;
+        // Allow-list the column name to prevent SQL injection.
+        const allowedColumns = ['i.an', 'i.hn', 'q.vn'];
+        if (allowedColumns.indexOf(columnName) < 0) {
+            throw new Error('Invalid columnName');
+        }
         const sql = `
             SELECT
                 (select hospitalcode from opdconfig) as HOSPCODE,
@@ -857,11 +861,11 @@ export class HisHosxpPcuModel {
                 LEFT JOIN dchstts ds ON i.dchstts = ds.dchstts
                 LEFT JOIN opitemrece c ON c.an = i.an           
             WHERE                 
-                ${columnName}='${searchNo}'
+                ?? = ?
             GROUP BY
                 i.an
             `;
-        const result = await db.raw(sql);
+        const result = await db.raw(sql, [columnName, searchNo]);
         return result[0];
     }
 
@@ -1306,7 +1310,7 @@ export class HisHosxpPcuModel {
     }
 
     getReferResult(db: Knex, visitDate: string, hospCode = hcode) {
-        visitDate = moment(visitDate).format('YYYY-MM-DD');
+        visitDate = dayjs(visitDate).format('YYYY-MM-DD');
         return db('referin')
             .leftJoin('patient', 'referin.hn', 'patient.hn')
             .leftJoin('ovst', 'referin.vn', 'ovst.vn')
@@ -1324,7 +1328,7 @@ export class HisHosxpPcuModel {
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as DATETIME_IN, '1' as REFER_RESULT`))
             .select(db.raw(`concat(ovst.vstdate, ' ',ovst.vsttime) as D_UPDATE`))
             .where(db.raw(`(referin.refer_date='${visitDate}' or referin.date_in='${visitDate}')`))
-            .where(db.raw('length(referin.refer_hospcode)=5'))
+            .where(db.raw('length(referin.refer_hospcode) IN (5,9)'))
             .whereNotNull('referin.vn')
             .whereNotNull('patient.hn')
             .limit(maxLimit);
@@ -1371,4 +1375,9 @@ export class HisHosxpPcuModel {
             .where(columnName, "=", searchNo)
             .limit(maxLimit);
     }
+
+    async opdVisitTime(db: Knex, visitNo: any){
+        return [];
+    }
+
 }

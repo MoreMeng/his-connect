@@ -1,61 +1,74 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.erpAdminRequest = exports.updateAlive = exports.sendBedNo = exports.sendWardName = exports.mophErpProcessTask = exports.sendBedOccupancy = void 0;
-const moment = require("moment");
+const dayjs_1 = __importDefault(require("../utils/dayjs"));
 const moph_refer_1 = require("../middleware/moph-refer");
-const hismodel_1 = require("./../routes/his/hismodel");
-const utils_1 = require("../middleware/utils");
+const service_time_1 = require("./service-time");
+const hismodel_1 = __importDefault(require("./../routes/his/hismodel"));
+const utils_1 = require("../utils/utils");
+const utils_2 = require("../utils/utils");
 const packageJson = require('../../package.json');
 const dbConnection = require('../plugins/db');
 let db = dbConnection('HIS');
 const hisProvider = process.env.HIS_PROVIDER || '';
 const hisVersion = process.env.HIS_VERSION || '';
 const hospcode = process.env.HOSPCODE || '';
+let hospitalConfig = null;
 const sendBedOccupancy = async (dateProcess = null) => {
+    hospitalConfig = await (0, moph_refer_1.getHospitalConfig)();
     let whatUTC = Intl?.DateTimeFormat().resolvedOptions().timeZone || '';
     let currDate;
     if (whatUTC == 'UTC' || whatUTC == 'Etc/UTC') {
-        currDate = moment().locale('TH').add(7, 'hours').subtract(10, 'minutes').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        currDate = (0, dayjs_1.default)().locale('th').add(7, 'hours').subtract(1, 'hours').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
     }
     else {
-        currDate = moment().locale('TH').subtract(30, 'minutes').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
+        currDate = (0, dayjs_1.default)().locale('th').subtract(1, 'hours').startOf('hour').format('YYYY-MM-DD HH:mm:ss');
     }
-    let date = dateProcess || currDate;
-    let dateOpd = date;
-    if (moment().get('hour') == 3) {
-        dateOpd = moment().locale('TH').subtract(1, 'month').format('YYYY-MM-DD');
-    }
-    let clinicResult = null, wardResult = null, opdResult = null;
-    do {
-        [clinicResult, wardResult] = await Promise.all([
-            sendBedOccupancyByClinic(date),
-            sendBedOccupancyByWard(date),
-        ]);
-        date = moment(date).add(1, 'day').format('YYYY-MM-DD');
-    } while (date <= currDate);
+    dateProcess = dateProcess ? (0, dayjs_1.default)(dateProcess).locale('th').startOf('hour').format('YYYY-MM-DD HH:mm:ss') : null;
+    let dateIPD = dateProcess || currDate;
+    let opdResult = null;
+    let wardResult = await sendBedOccupancyByWard(dateIPD);
+    let clinicResult = await sendBedOccupancyByClinic(dateIPD);
+    let dateOpd = dateProcess || currDate;
     do {
         [opdResult] = await Promise.all([
             sendOpdVisitByClinic(dateOpd)
         ]);
-        dateOpd = moment(dateOpd).add(1, 'day').format('YYYY-MM-DD');
+        dateOpd = (0, dayjs_1.default)(dateOpd).add(1, 'day').format('YYYY-MM-DD');
     } while (dateOpd <= currDate);
+    console.log('-'.repeat(70));
     return { clinicResult, wardResult, opdResult };
 };
 exports.sendBedOccupancy = sendBedOccupancy;
 const sendBedOccupancyByWard = async (date) => {
     try {
+        const occupancy_date = (0, dayjs_1.default)(date).locale('th').endOf('hour').format('YYYY-MM-DD HH:mm:ss');
         let rows = await hismodel_1.default.concurrentIPDByWard(db, date);
         if (rows && rows.length) {
-            rows = rows.map(v => {
-                return { ...v, date, hospcode, his: hisProvider || '' };
+            rows = rows.map((v) => {
+                return {
+                    ...v, occupancy_date,
+                    date: (0, dayjs_1.default)(date).format('YYYY-MM-DD'),
+                    hospcode,
+                    his: hisProvider || ''
+                };
             });
             const result = await (0, moph_refer_1.sendingToMoph)('/save-occupancy-rate-by-ward', rows);
-            console.log(moment().format('HH:mm:ss'), 'send Occ Rate by ward', date, result.status || '', result.message || '', rows.length, 'rows');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'send Occ Rate by ward', date, result.status || '', result.message || '', rows.length, 'rows');
         }
+        console.log('-'.repeat(70));
         return rows;
     }
     catch (error) {
-        console.error(moment().format('HH:mm:ss'), 'sendBedOccupancy error by ward', date, error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'sendBedOccupancyByWard', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.error((0, dayjs_1.default)().format('HH:mm:ss'), 'sendBedOccupancy error by ward', date, error.message);
+        console.log('-'.repeat(70));
         return false;
     }
 };
@@ -67,12 +80,16 @@ const sendBedOccupancyByClinic = async (date) => {
                 return { ...v, date, hospcode, his: hisProvider || '' };
             });
             const result = await (0, moph_refer_1.sendingToMoph)('/save-occupancy-rate-by-clinic', rows);
-            console.log(moment().format('HH:mm:ss'), 'send Occ rate by clinic', date, result.status || '', result.message || '', rows.length, 'rows');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'send Occ rate by clinic', date, result.status || '', result.message || '', rows.length, 'rows');
         }
         return rows;
     }
     catch (error) {
-        console.error(moment().format('HH:mm:ss'), 'sendBedOccupancy by clinic error', date, error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'sendBedOccupancyByClinic', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.error((0, dayjs_1.default)().format('HH:mm:ss'), 'sendBedOccupancy by clinic error', date, error.message);
         return false;
     }
 };
@@ -86,12 +103,16 @@ const sendOpdVisitByClinic = async (date) => {
                 };
             });
             const result = await (0, moph_refer_1.sendingToMoph)('/save-sum-opd-visit-by-clinic', rows);
-            console.log(moment().format('HH:mm:ss'), 'send Sum OPD visit by clinic', date, result.status || '', result.message || '', rows.length, 'rows');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'send Sum OPD visit by clinic', date, result.status || '', result.message || '', rows.length, 'rows');
         }
         return rows;
     }
     catch (error) {
-        console.error(moment().format('HH:mm:ss'), 'sendSumOpdVisit by clinic error', date, error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'sendOpdVisitByClinic', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.error((0, dayjs_1.default)().format('HH:mm:ss'), 'sendSumOpdVisit by clinic error', date, error.message);
         return false;
     }
 };
@@ -137,16 +158,23 @@ const sendWardName = async () => {
                 return { ...v, hospcode: process.env.HOSPCODE || '' };
             });
             const result = await (0, moph_refer_1.sendingToMoph)('/save-ward', rows);
-            console.log(moment().format('HH:mm:ss'), 'sendWardName', result.status || '', result.message || '', rows.length);
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'sendWardName (1)', result.status || '', result.message || '', rows.length, 'rows');
+            console.log('-'.repeat(70));
             return result;
         }
         else {
-            console.log(moment().format('HH:mm:ss'), 'sendWardName', 'No ward data');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'sendWardName (2)', 'No ward data');
+            console.log('-'.repeat(70));
             return { statusCode: 200, message: 'No ward data' };
         }
     }
     catch (error) {
-        console.log(moment().format('HH:mm:ss'), 'getWard error', error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'sendWardName (3)', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.error((0, dayjs_1.default)().format('HH:mm:ss'), 'getWard error', error.message);
+        console.log('-'.repeat(70));
         return [];
     }
 };
@@ -167,7 +195,9 @@ const sendBedNo = async () => {
         do {
             let rows = await hismodel_1.default.getBedNo(db, null, startRow, limitRow);
             if (rows && rows.length) {
-                rows = rows.map(v => {
+                rows = rows
+                    .filter((row) => row.wardcode != null && row.wardcode != '')
+                    .map((v) => {
                     return {
                         ...v, hospcode: hospcode,
                         hcode5: hospcode.length == 5 ? hospcode : null,
@@ -183,10 +213,17 @@ const sendBedNo = async () => {
             startRow += limitRow;
             times++;
         } while (startRow < countBed && countBed != 0);
-        console.log(moment().format('HH:mm:ss'), `sendBedNo ${countBed} rows (${times})`, error);
+        console.log((0, dayjs_1.default)().format('HH:mm:ss'), `sendBedNo ${countBed} rows (${times} times)`, error);
+        console.log('-'.repeat(70));
+        return { statusCode: 200, sentResult };
     }
     catch (error) {
-        console.log(moment().format('HH:mm:ss'), 'getBedNo error', error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'sendBedNo', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'getBedNo error', error.message);
+        console.log('-'.repeat(70));
         return { statusCode: error.status || 500, message: error.message || error };
     }
 };
@@ -194,28 +231,40 @@ exports.sendBedNo = sendBedNo;
 const updateAlive = async () => {
     const ipServer = (0, utils_1.getIP)();
     try {
+        const apiEnv = await (0, utils_2.detectRuntimeEnvironment)();
+        const os = await (0, utils_2.osDetail)();
         let data = {
             api_date: global.apiStartTime,
-            server_date: moment().format('YYYY-MM-DD HH:mm:ss'),
+            server_date: (0, dayjs_1.default)().format('YYYY-MM-DD HH:mm:ss'),
             hospcode,
             version: packageJson.version || '',
             subversion: packageJson.subVersion || '',
             port: process.env.PORT || 0,
-            ip: ipServer.ip,
-            his: hisProvider, ssl: process.env?.SSL_ENABLE || null,
+            ip: ipServer?.ip,
+            host_type: apiEnv || 'host',
+            nodejs: process.version || '',
+            platform: os.platform || '',
+            os_version: (os?.release ? (os.release + ' ') : '') + os.version,
+            his: hisProvider, ssl: process.env?.SSL_ENABLE || 0,
         };
         const result = await (0, moph_refer_1.updateHISAlive)(data);
         const status = result.status == 200 || result.statusCode == 200 ? true : false;
         if (status) {
-            console.log(moment().format('HH:mm:ss'), '✅ Sent API Alive status result', result.status || '', result.statusCode || '', result?.message || '');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), '✅ Sent API Alive status result', result.status || '', result.statusCode || '', result?.message || '');
         }
         else {
-            console.log(moment().format('HH:mm:ss'), '❌ Sent API Alive status result', result.status || '', result.statusCode || '', result?.message || '');
+            console.error((0, dayjs_1.default)().format('HH:mm:ss'), '❌ Sent API Alive status result', result.status || '', result.statusCode || '', result?.message || '');
         }
+        console.log('-'.repeat(70));
         return result;
     }
     catch (error) {
-        console.log(moment().format('HH:mm:ss'), '❌ Sent API Alive status error:', error?.status || error?.statusCode || '', error?.message || error || '');
+        (0, moph_refer_1.sendingError)({
+            route_name: 'updateAlive', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.error((0, dayjs_1.default)().format('HH:mm:ss'), '❌ Sent API Alive status error:', error?.status || error?.statusCode || '', error?.message || error || '');
+        console.log('-'.repeat(70));
         return [];
     }
 };
@@ -223,43 +272,51 @@ exports.updateAlive = updateAlive;
 const erpAdminRequest = async () => {
     try {
         const result = await (0, moph_refer_1.checkAdminRequest)();
-        if (result.status == 200 || result.statusCode == 200) {
-            const rows = result?.rows || result?.data || [];
+        const rows = result?.rows || result?.data || [];
+        if (rows && rows.length > 0) {
             let requestResult;
-            for (let req of rows) {
-                if (req.request_type == 'bed') {
+            for (let row of rows) {
+                if (row.request_type == 'bed') {
                     requestResult = await (0, exports.sendBedNo)();
-                    console.log('ERP admin request get bed no.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
-                    await (0, moph_refer_1.updateAdminRequest)({
-                        request_id: req.request_id,
-                        status: requestResult?.statusCode == 200 || requestResult?.status == 200 ? 'success' : `failed ${requestResult?.status || requestResult?.statusCode || ''}`,
-                        isactive: 0
-                    });
+                    console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request get bed no.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
                 }
-                else if (req.request_type == 'ward') {
+                else if (row.request_type == 'ward') {
                     requestResult = await (0, exports.sendWardName)();
-                    console.log('ERP admin request get ward name.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
-                    await (0, moph_refer_1.updateAdminRequest)({
-                        request_id: req.request_id,
-                        status: requestResult?.statusCode == 200 || requestResult?.status == 200 ? 'success' : `failed ${requestResult?.status || requestResult?.statusCode || ''}`,
-                        isactive: 0
-                    });
+                    console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request get ward name.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
                 }
-                else if (req.request_type == 'alive') {
+                else if (row.request_type == 'alive') {
                     requestResult = await (0, exports.updateAlive)();
-                    console.log('ERP admin request send alive status.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
+                    console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request send alive status.', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
                 }
-                else if (req.request_type == 'occupancy') {
+                else if (row.request_type == 'occupancy') {
+                    requestResult = await (0, exports.sendBedOccupancy)();
+                    console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request occupancy', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
                 }
+                else if (row.request_type == 'opdservicetime') {
+                    requestResult = await (0, service_time_1.opdTimeService)();
+                    console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request OPD Service time', requestResult?.statusCode || requestResult?.status || '', requestResult?.message || '');
+                }
+                const updateResult = await (0, moph_refer_1.updateAdminRequest)({
+                    request_id: row.request_id,
+                    status: requestResult?.statusCode == 200 || requestResult?.status == 200 ? 'success' : `failed ${requestResult?.status || requestResult?.statusCode || ''}`,
+                    isactive: 0
+                });
+                console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'ERP admin request update status', updateResult?.statusCode || updateResult?.status || '', updateResult?.message || '');
             }
         }
         else {
-            console.log(moment().format('HH:mm:ss'), 'No admin request', result.status || result?.statusCode || '', result?.data?.message || result?.message || '');
+            console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'No admin request', result.status || result?.statusCode || '', result?.data?.message || result?.message || '');
         }
+        console.log('-'.repeat(70));
         return result;
     }
     catch (error) {
-        console.log(moment().format('HH:mm:ss'), 'Admin Request error', error.message);
+        (0, moph_refer_1.sendingError)({
+            route_name: 'erpAdminRequest', error_code: error.status || '500',
+            error_message: error.message || ''
+        });
+        console.log((0, dayjs_1.default)().format('HH:mm:ss'), 'Admin Request error', error.message);
+        console.log('-'.repeat(70));
         return [];
     }
 };

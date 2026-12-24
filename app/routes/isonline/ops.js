@@ -9,7 +9,7 @@ const opsUrl2 = '203.157.88.8';
 const Path2 = '/kkh/ws/moph/ops.php';
 const router = (fastify, {}, next) => {
     fastify.post('/general1', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         let url = req.body.url;
         let path = req.body.path;
         let hospCode = req.body.hospCode;
@@ -31,7 +31,7 @@ const router = (fastify, {}, next) => {
         });
     });
     fastify.post('/general', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         var str = '';
         let type = req.body.type;
         let path = req.body.path;
@@ -54,7 +54,7 @@ const router = (fastify, {}, next) => {
         }).end();
     });
     fastify.post('/general2', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         var str = '';
         let type = req.body.type;
         let path = req.body.path;
@@ -77,7 +77,7 @@ const router = (fastify, {}, next) => {
         }).end();
     });
     fastify.post('/items', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         var str = '';
         let type = req.body.type;
         let date1 = req.body.date1;
@@ -109,7 +109,7 @@ const router = (fastify, {}, next) => {
         }).end();
     });
     fastify.post('/general-data', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         let type = req.body.type;
         let area = req.body.area;
         let pcode = req.body.pcode;
@@ -130,7 +130,7 @@ const router = (fastify, {}, next) => {
         });
     });
     fastify.post('/general-data2', async (req, res) => {
-        verifyToken(req, res);
+        await verifyToken(req, res);
         let type = req.body.type;
         let area = req.body.area;
         let pcode = req.body.pcode;

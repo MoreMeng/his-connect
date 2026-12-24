@@ -1,165 +1,133 @@
 "use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-const moment = require("moment");
-const child_process_1 = require("child_process");
-var shell = require("shelljs");
-var cron = require('node-cron');
-var referCrontab = require('./routes/refer/crontab');
-let firstProcessPid = 0;
-let pm2Name = 'unknown';
-let pm2List = [];
-const instanceId = process.env.NODE_APP_INSTANCE ? +process.env.NODE_APP_INSTANCE + 1 : null;
-let onProcess = {
-    sendNRefer: false, sendNReferIPD: false, sendISOnline: false
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
 };
-let lastProcess = {};
-async function cronjob(fastify) {
-    if (!firstProcessPid) {
-        firstProcessPid = await firstPM2InstancePID();
-        console.log(moment().format('HH:mm:ss'), 'instanceId', instanceId, `First process ID of '${pm2Name}' is ${firstProcessPid}`, process.pid == firstProcessPid, pm2List);
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.default = cronjob;
+const dayjs_1 = __importDefault(require("./utils/dayjs"));
+const moph_erp_1 = require("./task/moph-erp");
+const moph_iot_1 = __importDefault(require("./task/moph-iot"));
+const moph_alert_1 = require("./task/moph-alert");
+const moph_starter_1 = __importDefault(require("./task/moph-starter"));
+const moph_appointment_1 = __importDefault(require("./task/moph-appointment"));
+const helpers_1 = require("./cron/helpers");
+const leader_1 = require("./cron/leader");
+const jobRunner_1 = require("./cron/jobRunner");
+const schedule_1 = require("./cron/schedule");
+const service_time_1 = require("./task/service-time");
+const cron = require('node-cron');
+const referCrontab = require('./routes/refer/crontab');
+const UATMode = process.env.UAT_MODE || null;
+const cronjobStartupTimeoutMs = Math.max(1000, +(process.env.CRONJOB_STARTUP_TIMEOUT_MS || 12000));
+const LEADER_RECHECK_EVERY_TICKS = 5;
+function runScheduledJobs(timingSchedule, random) {
+    const now = (0, dayjs_1.default)();
+    const minuteNow = now.minute();
+    const hourNow = now.hour();
+    const minuteSinceMidnight = hourNow * 60 + minuteNow;
+    const onRandomInterval = minuteSinceMidnight > 0 && minuteSinceMidnight % random.minute === 0;
+    if (minuteSinceMidnight > 0 && minuteSinceMidnight % 2 === 1) {
+        (0, jobRunner_1.logJobStatus)();
     }
-    if (!firstProcessPid && instanceId && instanceId == 1 && process.pid) {
-        firstProcessPid = process.pid;
+    if (minuteNow !== 0 && minuteNow % random.minute === 0) {
+        (0, jobRunner_1.runJob)('updateAlive', moph_erp_1.updateAlive, true);
+        (0, jobRunner_1.runJob)('mophAlertSurvey', moph_alert_1.mophAlertSurvey, true);
     }
-    const secondNow = +moment().get('second');
-    const timingSch = `${secondNow} * * * * *`;
-    let timingSchedule = [];
-    timingSchedule['isonline'] = { version: global.appDetail.version, apiSubVersion: global.appDetail.subVersion };
-    timingSchedule['nrefer'] = { version: global.appDetail.version, apiSubVersion: global.appDetail.subVersion };
-    timingSchedule['isonline'].autosend = +process.env.IS_AUTO_SEND === 1 || false;
-    timingSchedule['isonline'].minute = process.env.IS_AUTO_SEND_EVERY_MINUTE ? parseInt(process.env.IS_AUTO_SEND_EVERY_MINUTE) : 0;
-    timingSchedule['isonline'].hour = process.env.IS_AUTO_SEND_EVERY_HOUR ? parseInt(process.env.IS_AUTO_SEND_EVERY_HOUR) : 0;
-    timingSchedule['isonline'].hour = timingSchedule['isonline'].hour > 23 ? (timingSchedule['isonline'].hour % 23) : timingSchedule['isonline'].hour;
-    timingSchedule['isonline'].minute = timingSchedule['isonline'].minute + timingSchedule['isonline'].hour * 60;
-    timingSchedule['isonline'].minute = timingSchedule['isonline'].minute < 10 ? 10 : timingSchedule['isonline'].minute;
-    if (timingSchedule['isonline'].minute <= 0) {
-        timingSchedule['isonline'].autosend = false;
+    if (minuteSinceMidnight > 0 && minuteSinceMidnight % 2 === 0) {
+        (0, jobRunner_1.runJob)('erpAdminRequest', moph_erp_1.erpAdminRequest, true);
     }
-    timingSchedule['nrefer'].autosend = +process.env.NREFER_AUTO_SEND === 1 || false;
-    timingSchedule['nrefer'].minute = process.env.NREFER_AUTO_SEND_EVERY_MINUTE ? parseInt(process.env.NREFER_AUTO_SEND_EVERY_MINUTE) : 50;
-    timingSchedule['nrefer'].hour = 0;
-    timingSchedule['nrefer'].minute = timingSchedule['nrefer'].minute + timingSchedule['nrefer'].hour * 60;
-    timingSchedule['nrefer'].minute = timingSchedule['nrefer'].minute < 5 ? 5 : timingSchedule['nrefer'].minute;
-    if (timingSchedule['nrefer'].minute <= 0) {
-        timingSchedule['nrefer'].autosend = false;
+    if (minuteNow === random.minute) {
+        (0, jobRunner_1.runJob)('sendBedOccupancy', moph_erp_1.sendBedOccupancy, true);
     }
-    const minuteSinceLastNight = (+moment().get('hour')) * 60 + (+moment().get('minute'));
-    if (firstProcessPid === process.pid) {
-        console.log(moment().format('HH:mm:ss'), " Start API for Hospcode", process.env.HOSPCODE);
-        console.log('crontab start: ', timingSch, 'minuteSinceLastNight', minuteSinceLastNight, `on process ID ${process.pid} of '${pm2Name}'`);
-        if (timingSchedule['nrefer'].autosend) {
-            console.log('crontab nRefer start every', timingSchedule['nrefer'].minute, ' (minute) from midnight.');
+    if (onRandomInterval) {
+        (0, jobRunner_1.runJob)('mophAppointment', () => moph_appointment_1.default.process(), true);
+        (0, jobRunner_1.runJob)('mophIot', () => moph_iot_1.default.processIoT(), true);
+    }
+    if (hourNow === random.hour && minuteNow === random.minute) {
+        console.log(`   --> 📅 Daily Task: Executing Ward Name & Bed No...`);
+        (0, jobRunner_1.runJob)('sendWardName', moph_erp_1.sendWardName, true);
+        (0, jobRunner_1.runJob)('sendBedNo', moph_erp_1.sendBedNo, true);
+    }
+    if ([3, 11, random.hour].includes(hourNow) && minuteNow === random.minute) {
+        console.log(`   --> 📅 Daily Task: Executing opdTimeService...`);
+        (0, jobRunner_1.runJob)('opdTimeService', service_time_1.opdTimeService, true);
+    }
+    const nrefer = timingSchedule['nrefer'];
+    if (nrefer.autosend && minuteSinceMidnight % nrefer.minute === 0) {
+        if (hourNow % 2 === 0 && minuteNow === 56) {
+            (0, jobRunner_1.runJob)('sendNReferIPD', () => referCrontab.processSend(global.dbHIS, { ...nrefer, service: 'ipdChecking' }));
         }
-        if (timingSchedule['isonline'].autosend) {
-            console.log('crontab ISOnline start every', timingSchedule['isonline'].minute, ' (minute) from midnight.');
-        }
+        (0, jobRunner_1.runJob)('sendNRefer', () => referCrontab.processSend(global.dbHIS, nrefer));
     }
-    cron.schedule(timingSch, async (req, res) => {
-        const minuteSinceLastNight = (+moment().get('hour')) * 60 + (+moment().get('minute'));
-        const minuteNow = +moment().get('minute') == 0 ? 60 : +moment().get('minute');
-        if (firstProcessPid === process.pid) {
-            if (minuteSinceLastNight % 2 == 1) {
-                for (let jobName in lastProcess) {
-                    console.log(moment().format('HH:mm:ss'), `Last process time '${jobName}' ${moment(lastProcess[jobName]).format('HH:mm:ss')}`);
-                }
-            }
-            if (timingSchedule['nrefer']['autosend'] &&
-                minuteSinceLastNight % timingSchedule['nrefer'].minute == 0) {
-                if (moment().get('hour') % 2 == 0 && moment().get('minute') == 56 && !onProcess.sendNReferIPD) {
-                    onProcess.sendNReferIPD = true;
-                    referCrontab.processSend(req, res, global.dbHIS, { ...timingSchedule['nrefer'], service: 'ipdChecking' })
-                        .then(() => {
-                        onProcess.sendNReferIPD = false;
-                        lastProcess.sendNReferIPD = moment();
-                    });
-                }
-                if (!onProcess.sendNRefer) {
-                    onProcess.sendNRefer = true;
-                    referCrontab.processSend(req, res, global.dbHIS, timingSchedule['nrefer'])
-                        .then(() => {
-                        onProcess.sendNRefer = false;
-                        lastProcess.sendNRefer = moment();
-                    });
-                }
-            }
-            if (timingSchedule['isonline']['autosend'] &&
-                minuteSinceLastNight % timingSchedule['isonline'].minute == 0) {
-                doAutoSend(req, res, 'isonline', './routes/isonline/crontab');
-            }
-            if (minuteNow == 0) {
-                getmophUrl();
-            }
-        }
-    });
-    async function doAutoSend(req, res, serviceName, functionName) {
-        if (firstProcessPid === process.pid) {
-            const now = moment().locale('th').format('HH:mm:ss');
-            const db = serviceName == 'isonline' ? global.dbISOnline : global.dbHIS;
-            console.log(`${now} start cronjob '${serviceName}' on PID ${process.pid}`);
-            if (serviceName == 'nrefer') {
-            }
-            else {
-                await require(functionName)(req, res, db, timingSchedule[serviceName]);
-            }
-        }
+    const isonline = timingSchedule['isonline'];
+    if (isonline.autosend && minuteSinceMidnight % isonline.minute === 0) {
+        (0, jobRunner_1.runJob)('sendISOnline', () => {
+            console.log(`${(0, dayjs_1.default)().locale('th').format('HH:mm:ss')} start cronjob 'isonline' on PID ${process.pid}`);
+            return require('./routes/isonline/crontab')(undefined, undefined, global.dbISOnline, isonline);
+        });
     }
-    async function getmophUrl() {
-        global.mophService = await require('./routes/main/crontab')(global.mophService, {});
+    if (minuteNow === 0) {
+        (0, jobRunner_1.runJob)('getmophUrl', async () => {
+            global.mophService = await require('./routes/main/crontab')(global.mophService, {});
+        });
     }
 }
-exports.default = cronjob;
-async function firstPM2InstancePID() {
+async function cronjob(fastify) {
+    if (UATMode && UATMode == 'YES') {
+        return;
+    }
+    const startupAt = Date.now();
+    console.info(`${(0, helpers_1.getTimestamp)()} Cronjob plugin init start for hospcode ${process.env.HOSPCODE || 'unknown'}`);
     try {
-        var jlist = await shell.exec('pm2 jlist', { silent: true });
-        let pm2Process = jlist && jlist !== '' && jlist.length > 32 ? JSON.parse(jlist) : [];
-        let pm2Name = process.env.PM2_NAME || 'unknown';
-        if (pm2Process && pm2Process.length) {
-            const prc = pm2Process.filter((o) => process.pid == o.pid && o.pm2_env.status == 'online');
-            pm2Name = prc && prc.length ? prc[0].name : pm2Name;
-        }
-        firstProcessPid = -1;
-        pm2List = [];
-        for (let procss of pm2Process) {
-            if (procss.name == pm2Name) {
-                pm2List.push(procss.pid);
-                firstProcessPid = firstProcessPid > 0 ? firstProcessPid : procss.pid;
-            }
-        }
-        if (firstProcessPid == process.pid) {
-            firstProcessPid = firstProcessPid;
-        }
-        firstProcessPid = firstProcessPid < 1 ? process.pid : firstProcessPid;
-        pm2List = pm2List.length == 0 ? [firstProcessPid] : pm2List;
+        await (0, helpers_1.withTimeout)(moph_starter_1.default.getMophConfig({
+            purpose: 'cronjob-startup',
+            timeoutMs: cronjobStartupTimeoutMs
+        }), cronjobStartupTimeoutMs, 'cronjob startup config fetch');
+        console.info(`${(0, helpers_1.getTimestamp)()} Cronjob startup config ready in ${Date.now() - startupAt}ms`);
     }
     catch (error) {
-        console.error(moment().format('HH:mm:ss'), 'get PM2 first PID error:', error.message);
-        firstProcessPid = process.pid;
-        pm2List = [process.pid];
+        console.error(`${(0, helpers_1.getTimestamp)()} Cronjob startup config unavailable after ${Date.now() - startupAt}ms: ${(0, helpers_1.getErrorMessage)(error)}. Continuing startup without blocking cron registration.`);
     }
-    return firstProcessPid;
-}
-function getPM2ProcessList() {
-    try {
-        const output = (0, child_process_1.execSync)('pm2 jlist', { encoding: 'utf8' });
-        return JSON.parse(output);
+    (0, leader_1.updateProcessState)();
+    (0, leader_1.logProcessState)();
+    const secondNow = (0, dayjs_1.default)().second();
+    const timingSch = `${secondNow} * * * * *`;
+    const random = {
+        minute: 10 + (Math.ceil(Math.random() * 10) || 1),
+        hour: Math.ceil(Math.random() * 22) || 1
+    };
+    const timingSchedule = (0, schedule_1.configureTimingSchedules)();
+    if (leader_1.processState.isFirstProcess) {
+        console.log(`${(0, helpers_1.getTimestamp)()} Start API for Hospcode ${process.env.HOSPCODE}`);
+        console.log(`   ⏰ Random time config:`);
+        console.log(`      - Alive/Alert: Every ${random.minute} minutes`);
+        console.log(`      - Bed Occupancy: At minute ${random.minute}`);
+        console.log(`      - Ward/Bed Update: At ${random.hour}:${random.minute}:${secondNow}`);
+        (0, schedule_1.logScheduledServices)(timingSchedule);
     }
-    catch (err) {
-        console.error('❌ Failed to get PM2 list:', err);
-        return [];
+    let startupTimeout;
+    if (leader_1.processState.isFirstProcess) {
+        startupTimeout = setTimeout(() => {
+            (0, jobRunner_1.runJob)('updateAlive', moph_erp_1.updateAlive, true);
+            (0, jobRunner_1.runJob)('sendWardName', moph_erp_1.sendWardName, true);
+            (0, jobRunner_1.runJob)('sendBedNo', moph_erp_1.sendBedNo, true);
+        }, 5000);
     }
+    let tickCount = 0;
+    const scheduledTask = cron.schedule(timingSch, () => {
+        if (++tickCount % LEADER_RECHECK_EVERY_TICKS === 0 && (0, leader_1.updateProcessState)()) {
+            console.log(`${(0, helpers_1.getTimestamp)()} Leadership changed: isFirstProcess=${leader_1.processState.isFirstProcess}`);
+            (0, leader_1.logProcessState)();
+        }
+        if (leader_1.processState.isFirstProcess) {
+            runScheduledJobs(timingSchedule, random);
+        }
+    });
+    fastify.addHook('onClose', (instance, done) => {
+        if (startupTimeout)
+            clearTimeout(startupTimeout);
+        scheduledTask?.stop();
+        done();
+    });
+    console.info(`${(0, helpers_1.getTimestamp)()} Cronjob plugin registered in ${Date.now() - startupAt}ms`);
 }
-function getMyPM2Name(pm2List, myPid) {
-    const me = pm2List.find(p => p.pid === myPid);
-    return me?.name || null;
-}
-function getFirstPidOfName(pm2List, name) {
-    const matches = pm2List
-        .filter(p => p.name === name)
-        .sort((a, b) => a.pid - b.pid);
-    return matches[0]?.pid || null;
-}
-const myPid = process.pid;
-const PM2List = getPM2ProcessList();
-pm2Name = getMyPM2Name(PM2List, myPid) || 'unknown';
-firstProcessPid = getFirstPidOfName(PM2List, pm2Name);
-console.log(`✅ This process name: ${pm2Name}, PID: ${myPid}, First PID: ${firstProcessPid}. Is first process? ${myPid === firstProcessPid ? '✅ YES' : '❌ NO'}`);

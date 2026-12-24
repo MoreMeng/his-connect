@@ -7,12 +7,20 @@ npm-debug.log
 package-lock.json
 .settings/*
 .git/*
+.github
+!.github/
+!.github/workflows/
+!.github/workflows/deploy-pages.yml
 bower_components/*
 /config
+/temp
+.vscode
 .DS_Store
 .idea
 .env
+.venv
 *.db
+data/
 *.sh
 *.old
 *.bak
@@ -21,5 +29,4 @@ bower_components/*
 *.sql
 null
 /sent_result.txt
-/docker-compose.yml
-
+!deploy.sh

@@ -8,11 +8,15 @@
     "rootDir": "src",
     "outDir": "app",
     "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "typeRoots": [
       "node_modules/@types"
     ]
   },
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "temp",
+    "test"
   ]
 }

@@ -1,9 +1,167 @@
+# 3.12.0-beta ** pre-release
+## Feature
+  - เพิ่มการเชื่อมข้อมูลกับระบบ MOPH Kiosk device และ MOPH Kiosk Application
+  - ปรับ serverOption ให้รองรับ Fastify 5
+  - ลบโค้ด mqtt ออก (เตรียมเปลี่ยนไปใช้ Socket.IO แทน)
+  - ลบ dependency fastify-ws ที่ไม่ได้ใช้งาน
+  - Update package
+  - ยกเลิกการใช้ Model ISOnline ไปใช้ HIS แทน
+  - เพิ่มการส่ง cmi
+
+# 3.11.6
+## Feature
+  - เพิ่มตัวแปร SEND_SERVICE_TIME=true | false ใน config file
+  - แก้ไข sql ของ HIS
+  - เพิ่มการ request process ในหน้า Admin
+  - รับ request opd service time ให้ process โดยไม่ต้องเวลา
+
+# 3.11.5
+## Feature
+  - เพิ่มการส่งข้อมูลระยะเวลาผู้ป่วยนอก
+  - ปรับตารางการ select time ของแพทย์ และการจ่ายยา
+
+# 3.11.4
+## Bug fix
+  - แก้ปัญหา connect MySQL/MariaDB ไม่ได้ (Unknown system variable 'max_execution_time') ในบางเครื่อง โดยตรวจ vendor/version ของ DB ก่อนตั้งค่า query timeout ฝั่ง server (MySQL >= 5.7.8 ใช้ max_execution_time, MariaDB >= 10.1.1 ใช้ max_statement_time, รุ่นเก่ากว่าข้ามการตั้งค่า)
+
+# 3.11.3
+## Feature
+  - ปรับการ Request token จากส่วนกลาง
+  - ปรับการ Connect Oracle
+  - ปิดการใช้งาน mqtt
+  - Update package
+  - ตรวจสอบการ Connect DB และ API Key exist ก่อนการทำงาน
+
+# 3.11.2
+## Feature
+  - ปรับ SQL getPerson ให้เข้ากับ PgSQL
+  - ตรวจสอบการ run ผ่าน Docker
+  - Update nodejs เป็น version 24.22.1 ใน Docker
+  - เพิ่ม git.io ของ his connect
+  - ปรับ Docker script
+
+# 3.11.1
+## Feature
+  - ย้ายการ select data ของ isonline ไปที่ his model
+  - เพิ่มการ get person, service, admission โดย hn, vn, an แบบ array ครั้งละ 50 rows เพื่อลดการ select หลายครั้งใน HIS
+
+# 3.11.0
+## Feature
+  - ลบ Route และ Model ระบบ IsOnline v.2 ออก เพื่อเพิ่มความปลอดภัย
+  - เพิ่มการตรวจสอบการเข้าใช้งานจาก PHER+ ก่อนออก token ใช้งาน
+  - เปลี่ยน raw sql ของบาง provider เพื่อป้องกัน sql injection
+  - ลบ route และ model ที่ไม่ได้ใช้งาน
+  - ปรับ SQL รองรับแฟ้ม accident
+  - Update package
+
+# 3.10.3
+## Feature
+  - เพิ่มการ Compress json ขารับ request เพื่อลดการใช้ bandwidth
+  - เพิ่มการตรวจสอบ IP ต้นทาง ด้วย client-ip ใน Headers
+  - เพิ่ม sql util เพื่อใช้สร้าง function แยกตามประเภทฐานข้อมูล
+
+# 3.10.2
+## Feature
+  - ปรับ script ให้ docker pull ใหม่ทุกครั้งที่ restart
+  - เพิ่มการ Compress data ก่อนส่งส่วนกลาง
+  - เพิ่ม Timeout เพื่อป้องกันการ response ช้าจาก server
+  - ปรับการ run first task ให้ delay 10sec. เพื่อให้ระบบ init ให้ครบทุกคำสั่ง
+  - เพิ่มการ run watchtower เพื่อ update docker 03:50 ของทุกวัน
+
+# 3.10.1
+## Feature
+  - เพิ่มการส่ง Error ไปยังส่วนกลาง
+  - แก้ไขกรณีที่บาง function error แล้วทำให้ function ต่อไปไม่ทำงาน
+  - ปรับการแสดงผลการส่ง Error ไปยังส่วนกลาง
+  - ปรับ esModuleInterop
+
+# 3.10.0
+## Feature
+  - เพิ่มระบบตรวจสอบการส่ง Appointment ไปยัง MOPH Alert
+  - เพิ่มการส่งข้อมูล Service จาก nRefer ไปยังหมอพร้อม
+
+# 3.9.9
+## Feature
+  - เพิ่มการส่งข้อมูล Vital sign ไปยัง nRefer กรณีเปิดใช้งาน MOPH IoT Data hub
+  - เพิ่มการส่งข้อมูล Appointment ไปยัง nRefer กรณีเปิดใช้งาน MOPH Alert for appointment
+  - ปรับการ getWard
+
+# 3.9.8
+## Feature
+  - ปรับ sql สำหรับ HospitalOS V.4
+  - draft visit model สำหรับ MOPH IoT
+  - draft appointment model สำหรับ MOPH Alert
+  - ลบ file ที่ไม่ถูกใช้งาน
+  - remove unused route (PCC, QDrug)
+  - ปรับ SQL ของ HIS
+  - ปรับการ detect Error ให้แสดง message
+  - เพิ่มการ Return src ใน header
+  - แก้ไขการตรวจสอบ allowed client IP
+
+# 3.9.7
+## Feature
+  - ปรับ SQL getReferOut, getReferResult, getProviderDr, sumReferOut ให้รองรับ Pg, MSSQL
+  - เปลี่ยน count('bedno.bedno as total_bed') เป็น count({ total_bed: 'bedno.bedno' })
+  - ปรับ https ให้ใช้ protocol http1
+  - ปรับ sql getWard ให้ใช้ std_code แยกจำนวนเตียง
+  - ปรับ SQL ให้รองรับ whereIn Array
+  - ตรวจสอบเวลาในการส่ง Alert ความพึงพอใจ
+  - เพิ่มการตรวจสอบ Config ส่วนกลางก่อนดำเนินการ
+
+# 3.9.6
+## Feature
+  - Update HospitalOS เปลี่ยนไป query ใน view แทน Table จริง
+  - ปรับ Query ให้รองรับ Hospcode 5 หรือ 9 หลัก
+  - ปรับ SQL ที่รองรับ pgSQL
+  - ปรับการ GetPerson ให้ return result แทน result[0] เนื่องจากใช้ knex ไม่ใช่ raw
+
+# 3.9.5
+## Feature
+  - เพิ่มการ set ALLOW_API_SUBNET เพื่อให้ลูกข่ายใช้งานได้ ในกรณี Set private IP ไปตรงกับ IP ต่างประเทศ
+  - ปรับ SQL HIS: iHospital
+  - เพิ่มคำอธิบายในเอกสาร (Folder document)
+
+# 3.9.4
+## Feature
+  - ปรับ SQL ให้ใช้ std code จาก ward กรณีไม่มีใน Bedno
+
+# 3.9.3
+## Feature
+  - เพิ่มการตรวจสอบและคืนค่า Request process Bedno และ Ward
+  - เพิ่มการบันทึก NodeJS version ใน Alive
+  - ปรับ SQL ให้ใช้ std code จาก ward กรณีไม่มีใน Bedno
+
+# 3.9.2
+## Feature
+  - ปรับ SQL ให้นับคงค้างตามรหัสมาตรฐาน กบรส.
+  - Request process occpancy (เฉพาะส่วนกลาง)
+  - เพิ่ม SQL ประเมินความพึงพอใจ HIS: JHCIS
+  - เพิ่มการบันทึก occupancy_date เป็นเวลาสุดท้ายของข้อมูล
+
+# 3.9.1
+## Feature
+  - ปรับ SQL getVisitForMophAlert ใน HIS iHospital ให้รองรับ IPD
+  - Filter bedno ให้เลือกเฉพาะที่มี wardcode
+## Bug Fix
+  - SQL ไม่ได้ระบุ first() ในการนับจำนวน
+  - ปรับ SQL ipt.spclty!= "" เป็น ipt.spclty!= '' เนื่องจาก pg ไม่รองรับ
+
+# 3.9.0
+## Feature
+  - เพิ่ม Feature สำหรับการประเมินความพึงพอใจใน MOPH Alert
+  - เพิ่มการส่งข้อมูลการรับบริการ getVisitForMophAlert เพื่อใช้ประเมินความพึงพอใจ
+  - เพิ่ม SQL Lite เพื่อบันทึกข้อมูลการส่ง MOPH Alert
+  - แก้ไขการส่ง MOPH Alert เป็นที่ละ 100 rows แทนตัวเดิมที่ส่งทีละ 500 rows
+
 # 3.8.14
 ## Feature
   - เพิ่ม source HIS: VPM
   - เปลี่ยนตัวแปร Key ให้สอดคล้องกับ MOPH ERP
   - เพิ่ม getVisitForMophAlert
   - เพิ่มเงื่อนไขใน HOSxP ให้ sum เฉพาะ ward.ward_active=Y
+  - ยกเลิกการส่ง spclty.name ใน HOSxP
+  - ยกเลิกการประมวลผล OPD Visit ย้อนหลัง
+  - ปรับ SQL HOSxP จากตาราง ipt_spclty เป็น spclty
 
 # 3.8.13
 ## Feature
@@ -139,7 +297,7 @@
   - ใช้ axios แทน http, request
   - ส่งค่า version, subVersion และ app name ไปยัง API server กลาง
   - ปรับระบบไปเรียกใช้ https
-  - เพิ่ม req.authenDecoded ในการตรวจสอบ Authen
+  - เพิ่ม req.user ในการตรวจสอบ Authen
 
 # 3.6.2
 ## BugFix
